@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/age"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 )
@@ -124,6 +125,19 @@ func reconcileProviderSources(cfg *config.RawConfig, dir string) error {
 	}
 	defer os.Remove(temp)
 	return os.Rename(temp, manifest)
+}
+
+// age 订阅在磁盘上保持密文，只在读取配置时解密。
+func readProfileConfig(path, ageSecretKey string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+	plain, err := age.DecryptBytes(raw, strings.TrimSpace(ageSecretKey))
+	if err != nil {
+		return nil, fmt.Errorf("decrypt config: %w", err)
+	}
+	return plain, nil
 }
 
 // Shared by :profiles before prefetch and by the VPN before ParseRawConfig.

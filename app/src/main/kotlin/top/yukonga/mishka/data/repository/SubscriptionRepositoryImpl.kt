@@ -29,8 +29,6 @@ import top.yukonga.mishka.data.database.ImportedEntity
 import top.yukonga.mishka.data.database.PendingDao
 import top.yukonga.mishka.data.database.PendingEntity
 import top.yukonga.mishka.data.database.SelectionDao
-import top.yukonga.mishka.data.database.decodeOverrideIds
-import top.yukonga.mishka.data.database.encodeOverrideIds
 import top.yukonga.mishka.domain.model.ProfileType
 import top.yukonga.mishka.domain.model.Subscription
 import top.yukonga.mishka.domain.model.SubscriptionInfo
@@ -41,7 +39,6 @@ import top.yukonga.mishka.platform.ProxyServiceBridge
 import top.yukonga.mishka.platform.StorageKeys
 import java.io.IOException
 import kotlin.time.Clock
-import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
@@ -134,7 +131,6 @@ class SubscriptionRepositoryImpl(
     /**
      * 创建新的 Pending 记录。
      */
-    @OptIn(ExperimentalUuidApi::class)
     override suspend fun create(
         type: ProfileType,
         name: String,
@@ -154,8 +150,6 @@ class SubscriptionRepositoryImpl(
             source = source,
             userAgent = trimmedUA,
             ageSecretKey = trimmedAge,
-            overrideIds = "",
-            overrideSortPreference = "",
             interval = interval,
             createdAt = Clock.System.now().toEpochMilliseconds(),
         )
@@ -174,8 +168,6 @@ class SubscriptionRepositoryImpl(
             url = source,
             userAgent = trimmedUA,
             ageSecretKey = trimmedAge,
-            overrideIds = persistentListOf(),
-            overrideSortPreference = persistentListOf(),
             imported = false,
             pending = true,
         )
@@ -206,8 +198,6 @@ class SubscriptionRepositoryImpl(
                     source = source,
                     userAgent = trimmedUA,
                     ageSecretKey = trimmedAge,
-                    overrideIds = imported.overrideIds,
-                    overrideSortPreference = imported.overrideSortPreference,
                     interval = interval,
                     createdAt = imported.createdAt,
                 )
@@ -253,8 +243,6 @@ class SubscriptionRepositoryImpl(
             source = pending.source,
             userAgent = pending.userAgent,
             ageSecretKey = pending.ageSecretKey,
-            overrideIds = pending.overrideIds,
-            overrideSortPreference = pending.overrideSortPreference,
             interval = pending.interval,
             upload = upload,
             download = download,
@@ -330,96 +318,6 @@ class SubscriptionRepositoryImpl(
     /** Called with the process lock held so neither an import nor a new draft can race the scan. */
     suspend fun cleanupOrphanDirs(): List<String> = profileLock.withLock {
         fileManager.deleteOrphanDirs((importedDao.queryAllUUIDs() + pendingDao.queryAllUUIDs()).toSet())
-    }
-
-    /**
-     * Service 冷启动时不能依赖 subscriptions StateFlow 已完成首轮收集；直接从 DB 读出
-     * 当前生效字段，保证开机自启也能带上脚本覆写。
-     */
-    suspend fun loadRuntimeSubscription(uuid: String): Subscription? = withProfileLock { readRuntimeSubscription(uuid) }
-
-    internal suspend fun <T> withRuntimeSubscription(uuid: String, block: suspend (Subscription) -> T): T = withProfileLock {
-        val subscription = requireNotNull(readRuntimeSubscription(uuid)) { "Profile $uuid not found" }
-        block(subscription)
-    }
-
-    private suspend fun readRuntimeSubscription(uuid: String): Subscription? {
-        val imported = importedDao.queryByUUID(uuid) ?: return null
-        return Subscription(
-            id = uuid,
-            name = imported.name,
-            type = imported.type,
-            url = imported.source,
-            userAgent = imported.userAgent,
-            ageSecretKey = imported.ageSecretKey,
-            overrideIds = imported.overrideIds.decodeOverrideIds(),
-            overrideSortPreference = imported.overrideSortPreference.decodeOverrideIds(),
-            interval = imported.interval,
-            isActive = _activeUuid.value == uuid,
-            imported = true,
-        )
-    }
-
-    suspend fun loadActiveRuntimeSubscription(): Subscription? =
-        _activeUuid.value.takeIf { it.isNotEmpty() }?.let { loadRuntimeSubscription(it) }
-
-    /** 保存订阅的覆写选择；顺序字段与内容文件一起作为运行时快照。 */
-    override suspend fun setOverrideSelection(
-        subscriptionId: String,
-        overrideIds: List<String>,
-        sortPreference: List<String>,
-    ) = profileLock.withLock {
-        val encodedIds = overrideIds.encodeOverrideIds()
-        val encodedOrder = sortPreference.encodeOverrideIds()
-        database.withWriteTransaction {
-            val imported = importedDao.queryByUUID(subscriptionId)
-                ?: throw IllegalArgumentException("Profile $subscriptionId not found")
-            importedDao.update(
-                imported.copy(
-                    overrideIds = encodedIds,
-                    overrideSortPreference = encodedOrder,
-                ),
-            )
-            pendingDao.queryByUUID(subscriptionId)?.let { pending ->
-                pendingDao.update(
-                    pending.copy(
-                        overrideIds = encodedIds,
-                        overrideSortPreference = encodedOrder,
-                    ),
-                )
-            }
-            Unit
-        }
-    }
-
-    /** 删除覆写时同时清理 imported 与 pending，避免草稿取消后复活悬空引用。 */
-    suspend fun removeOverrideReferences(id: String) = profileLock.withLock {
-        database.withWriteTransaction {
-            importedDao.queryAll().forEach { profile ->
-                val ids = profile.overrideIds.decodeOverrideIds()
-                val order = profile.overrideSortPreference.decodeOverrideIds()
-                if (id in ids || id in order) {
-                    importedDao.update(
-                        profile.copy(
-                            overrideIds = ids.filterNot { it == id }.encodeOverrideIds(),
-                            overrideSortPreference = order.filterNot { it == id }.encodeOverrideIds(),
-                        ),
-                    )
-                }
-            }
-            pendingDao.queryAll().forEach { profile ->
-                val ids = profile.overrideIds.decodeOverrideIds()
-                val order = profile.overrideSortPreference.decodeOverrideIds()
-                if (id in ids || id in order) {
-                    pendingDao.update(
-                        profile.copy(
-                            overrideIds = ids.filterNot { it == id }.encodeOverrideIds(),
-                            overrideSortPreference = order.filterNot { it == id }.encodeOverrideIds(),
-                        ),
-                    )
-                }
-            }
-        }
     }
 
     /**
@@ -508,8 +406,6 @@ class SubscriptionRepositoryImpl(
             url = pending?.source ?: imported.source,
             userAgent = pending?.userAgent ?: imported.userAgent,
             ageSecretKey = pending?.ageSecretKey ?: imported.ageSecretKey,
-            overrideIds = (pending?.overrideIds ?: imported.overrideIds).decodeOverrideIds(),
-            overrideSortPreference = (pending?.overrideSortPreference ?: imported.overrideSortPreference).decodeOverrideIds(),
             interval = pending?.interval ?: imported.interval,
             upload = liveInfo?.Upload ?: imported.upload,
             download = liveInfo?.Download ?: imported.download,

@@ -9,22 +9,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,11 +50,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -66,15 +67,17 @@ import kotlinx.coroutines.launch
 import top.yukonga.mishka.R
 import top.yukonga.mishka.platform.showToast
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.BackNavigationIcon
 import top.yukonga.mishka.ui.component.GlassDialogTextButton
 import top.yukonga.mishka.ui.component.TopBarIconButton
 import top.yukonga.mishka.ui.component.blur.BlurredBar
 import top.yukonga.mishka.ui.component.blur.LocalBlurEnabled
-import top.yukonga.mishka.ui.component.blur.LocalTopBarExtraTopInset
 import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
+import top.yukonga.mishka.ui.component.blur.LocalTopBarExtraTopInset
 import top.yukonga.mishka.ui.component.blur.PageBackdropBox
 import top.yukonga.mishka.ui.component.blur.rememberBlurBackdrop
+import top.yukonga.mishka.ui.component.mirrorInRtl
 import top.yukonga.mishka.ui.component.overScrollVertical
 import top.yukonga.mishka.ui.platform.setPlainText
 import top.yukonga.mishka.ui.theme.StatusColors
@@ -89,20 +92,15 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
 import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
 import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
-import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Close
-import top.yukonga.miuix.kmp.icon.glass.ChevronForward
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.icon.glass.Delete as GlassDelete
-import top.yukonga.miuix.kmp.icon.glass.Search as GlassSearch
 
 @Composable
 fun LogScreen(
@@ -202,12 +200,12 @@ fun LogScreen(
                         actions = {
                             TopBarIconButton(
                                 onClick = { searchExpanded = true },
-                                glassIcon = MiuixIcons.Glass.GlassSearch,
+                                glassIcon = AppSymbols.Search,
                                 contentDescription = stringResource(R.string.log_search),
                             )
                             TopBarIconButton(
                                 onClick = { viewModel.clearLogs() },
-                                glassIcon = MiuixIcons.Glass.GlassDelete,
+                                glassIcon = AppSymbols.Delete,
                                 contentDescription = stringResource(R.string.log_clear),
                             )
                         },
@@ -324,8 +322,8 @@ fun LogScreen(
             searchTopPadding = searchTopPadding,
             blurEnabled = blurEnabled,
             horizontalInsetsModifier = Modifier.horizontalCutoutPadding(),
-            searchIcon = MiuixIcons.Glass.GlassSearch,
-            closeIcon = MiuixIcons.Glass.Close,
+            searchIcon = AppSymbols.Search,
+            closeIcon = AppSymbols.Close1,
         ) { query ->
             val filteredLogs = remember(query, logs) {
                 viewModel.filteredLogs(query)
@@ -493,14 +491,12 @@ private fun LogCard(
             }
 
             Icon(
-                imageVector = MiuixIcons.Glass.ChevronForward,
+                imageVector = AppSymbols.ChevronForward,
                 contentDescription = null,
                 modifier = Modifier
                     .padding(start = 8.dp)
                     .size(18.dp)
-                    .graphicsLayer {
-                        if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                    },
+                    .mirrorInRtl(layoutDirection),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
             )
         }
@@ -606,6 +602,7 @@ private fun LogDetailDialog(
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                     fontFamily = FontFamily.Monospace,
+                    style = MiuixTheme.textStyles.main.copy(lineHeightStyle = LogDetailLineHeightStyle),
                     color = MiuixTheme.colorScheme.onSurface,
                 )
             }
@@ -632,6 +629,8 @@ private fun LogDetailDialog(
         }
     }
 }
+
+private val LogDetailLineHeightStyle = LineHeightStyle.Default.copy(mode = LineHeightStyle.Mode.PerLine)
 
 @Immutable
 private data class LevelInfo(val tag: String, val color: Color)

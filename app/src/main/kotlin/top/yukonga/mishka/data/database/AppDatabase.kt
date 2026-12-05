@@ -14,7 +14,7 @@ import androidx.sqlite.execSQL
  */
 @Database(
     entities = [ImportedEntity::class, PendingEntity::class, SelectionEntity::class],
-    version = 4,
+    version = 5,
 )
 @ColumnTypeConverters(ProfileTypeConverter::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -46,5 +46,14 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
         connection.execSQL("ALTER TABLE imported ADD COLUMN overrideSortPreference TEXT NOT NULL DEFAULT ''")
         connection.execSQL("ALTER TABLE pending ADD COLUMN overrideIds TEXT NOT NULL DEFAULT ''")
         connection.execSQL("ALTER TABLE pending ADD COLUMN overrideSortPreference TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE imported DROP COLUMN overrideIds")
+        connection.execSQL("ALTER TABLE imported DROP COLUMN overrideSortPreference")
+        connection.execSQL("ALTER TABLE pending DROP COLUMN overrideIds")
+        connection.execSQL("ALTER TABLE pending DROP COLUMN overrideSortPreference")
     }
 }

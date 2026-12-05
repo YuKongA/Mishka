@@ -72,7 +72,7 @@ object ProfileFileOps {
 
     // === processing 沙箱 ===
 
-    internal fun newRequest(context: Context): File {
+    private fun newRequest(context: Context): File {
         val stage = profileDir(context, "processing", UUID.randomUUID().toString())
         check(File(stage, ".mishka").mkdirs()) { "Cannot create profile staging directory" }
         try {

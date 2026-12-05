@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.collections.immutable.ImmutableList
 import top.yukonga.mishka.R
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
 import top.yukonga.mishka.ui.theme.StatusColors
 import top.yukonga.mishka.ui.util.sheetContentSafePadding
@@ -35,8 +36,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassCard
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Close
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -54,13 +53,14 @@ internal fun SpeedDetailSheet(
     GlassBottomSheet(
         show = show,
         backdrop = LocalPageBackdrop.current,
+        progressiveBlur = true,
         title = stringResource(R.string.home_speed_detail),
         onDismissRequest = onDismiss,
         endAction = {
             val dismiss = LocalDismissState.current
             IconButton(onClick = { dismiss?.invoke() }) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Close,
+                    imageVector = AppSymbols.Close1,
                     contentDescription = stringResource(R.string.common_close),
                     tint = MiuixTheme.colorScheme.onBackground,
                 )

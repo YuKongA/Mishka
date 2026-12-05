@@ -10,13 +10,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.yukonga.mishka.data.bridge.CoreFetchProgress
-import top.yukonga.mishka.data.database.decodeOverrideIds
-import top.yukonga.mishka.data.store.OverrideReplacement
-import top.yukonga.mishka.data.store.ProfileTransformWriter
 import top.yukonga.mishka.data.bridge.MishkaCoreError
 import top.yukonga.mishka.domain.model.ProfileType
-import top.yukonga.mishka.domain.model.Subscription
 import top.yukonga.mishka.service.AppOwnedFiles
+import top.yukonga.mishka.service.ConfigGenerator
 import top.yukonga.mishka.service.ProfileFileOps
 import top.yukonga.mishka.service.ProfileWorkerClient
 import java.io.File
@@ -49,7 +46,7 @@ class ProfileProcessor(
     private val repo: SubscriptionRepositoryImpl,
     private val context: Context,
     private val worker: ProfileWorkerClient,
-    private val transforms: ProfileTransformWriter,
+    private val overrideStore: OverrideJsonStore,
     /** 自动命名兜底链的最后一环，由调用方按 locale 取值——data 层拿不到资源 */
     private val defaultProfileName: String,
     private val proxyResolver: SubscriptionProxyResolver,
@@ -67,6 +64,7 @@ class ProfileProcessor(
             repo.withProfileLock { ProfileFileOps.cleanupProcessing(context) }
             val orphans = repo.cleanupOrphanDirs()
             if (orphans.isNotEmpty()) Log.i(TAG, "Removed orphan profile dirs: $orphans")
+            AppOwnedFiles.delete(File(ConfigGenerator.getWorkDir(context), "overrides"))
         }
     }
 
@@ -93,8 +91,6 @@ class ProfileProcessor(
                         ?: throw IllegalArgumentException("Profile $uuid not found")
                     PendingSnapshot(
                         imported.type, imported.source, imported.userAgent, imported.ageSecretKey,
-                        Subscription(overrideIds = imported.overrideIds.decodeOverrideIds(),
-                            overrideSortPreference = imported.overrideSortPreference.decodeOverrideIds()),
                     )
                 } else {
                     val pending = repo.queryPending(uuid)
@@ -102,15 +98,13 @@ class ProfileProcessor(
                     pending.enforceFieldValid()
                     PendingSnapshot(
                         pending.type, pending.source, pending.userAgent, pending.ageSecretKey,
-                        Subscription(overrideIds = pending.overrideIds.decodeOverrideIds(),
-                            overrideSortPreference = pending.overrideSortPreference.decodeOverrideIds()),
                     )
                 }
                 snapshot to ProfileFileOps.prepareProcessing(context, uuid, fromPending = !isUpdate)
             }
 
             try {
-                transforms.writeSnapshot(snapshot.selection, stage)
+                overrideStore.writeValidationSnapshot(stage)
                 val proxyUrl = if (snapshot.type == ProfileType.Url) proxyResolver.resolve() else null
 
                 val result = try {
@@ -164,25 +158,17 @@ class ProfileProcessor(
         }
     }
 
-    internal suspend fun downloadOverride(url: String): String = withContext(Dispatchers.IO) {
-        processLock.withLock {
-            val stage = ProfileFileOps.newRequest(context)
-            try {
-                worker.process(stage, url, false, proxyResolver.resolve(requireUserToggle = false), "", "", downloadOverride = true)
-                File(stage, "content").readText()
-            } finally { AppOwnedFiles.delete(stage) }
-        }
-    }
-
     suspend fun saveEditedFile(uuid: String, relativePath: String, newContent: String, validateYaml: Boolean) =
         withContext(Dispatchers.IO) {
             ProfileFileOps.prepareBundledGeodata(context)
             processLock.withLock {
-                val sub = repo.loadRuntimeSubscription(uuid) ?: error("Profile $uuid not found")
-                val stage = repo.withProfileLock { ProfileFileOps.prepareProcessing(context, uuid, fromPending = false) }
+                val (sub, stage) = repo.withProfileLock {
+                    val sub = checkNotNull(repo.queryImported(uuid)) { "Profile $uuid not found" }
+                    sub to ProfileFileOps.prepareProcessing(context, uuid, fromPending = false)
+                }
                 try {
                     ProfileFileOps.writeAtomically(ProfileFileOps.checkedProfileFile(stage, relativePath), newContent)
-                    if (validateYaml) validate(sub, stage, null)
+                    if (validateYaml) validate(stage, sub.userAgent, sub.ageSecretKey)
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         repo.withProfileLock { ProfileFileOps.commit(context, uuid, stage, consumePending = false) {} }
@@ -191,17 +177,10 @@ class ProfileProcessor(
             }
         }
 
-    /** Override repository owns processLock through validation and publication of its store update. */
-    internal suspend fun validateOverrides(sub: Subscription, replacement: OverrideReplacement?) = withContext(Dispatchers.IO) {
-        ProfileFileOps.prepareBundledGeodata(context)
-        val stage = repo.withProfileLock { ProfileFileOps.prepareProcessing(context, sub.id, fromPending = false) }
-        try { validate(sub, stage, replacement) } finally { AppOwnedFiles.delete(stage) }
-    }
-
-    private suspend fun validate(sub: Subscription, stage: File, replacement: OverrideReplacement?) {
-        transforms.writeSnapshot(sub, stage, replacement)
+    private suspend fun validate(stage: File, userAgent: String, ageSecretKey: String) {
+        overrideStore.writeValidationSnapshot(stage)
         try {
-            worker.process(stage, "", false, proxyResolver.resolve(), sub.userAgent, sub.ageSecretKey)
+            worker.process(stage, "", false, proxyResolver.resolve(), userAgent, ageSecretKey)
         } catch (e: MishkaCoreError) {
             throw ConfigValidationException(e.message.orEmpty().removePrefix("validate config:").trim())
         }
@@ -252,5 +231,4 @@ internal data class PendingSnapshot(
     val source: String,
     val userAgent: String,
     val ageSecretKey: String,
-    val selection: Subscription,
 )

@@ -12,7 +12,6 @@ object ConfigGenerator {
     internal data class SessionConfig(
         val workDir: String,
         val override: ConfigurationOverride,
-        val transformPath: String?,
         val ageSecretKey: String,
         val externalController: String,
         val fallbackSecret: String,

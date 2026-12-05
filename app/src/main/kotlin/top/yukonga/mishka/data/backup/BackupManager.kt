@@ -14,8 +14,6 @@ import top.yukonga.mishka.data.database.AppDatabase
 import top.yukonga.mishka.data.database.ImportedEntity
 import top.yukonga.mishka.data.database.PendingEntity
 import top.yukonga.mishka.data.database.SelectionEntity
-import top.yukonga.mishka.data.database.decodeOverrideIds
-import top.yukonga.mishka.data.database.encodeOverrideIds
 import top.yukonga.mishka.data.repository.ProfileProcessor
 import top.yukonga.mishka.data.repository.SubscriptionRepositoryImpl
 import top.yukonga.mishka.domain.model.ProfileType
@@ -46,8 +44,6 @@ data class BackupProfile(
     val source: String,
     val userAgent: String = "",
     val ageSecretKey: String = "",
-    val overrideIds: List<String> = emptyList(),
-    val overrideSortPreference: List<String> = emptyList(),
     val interval: Long = 0,
     val upload: Long = 0,
     val download: Long = 0,
@@ -83,7 +79,7 @@ data class BackupSnapshot(
  * WebDAV 备份/恢复的打包与落地。
  *
  * The manifest carries Room rows and portable preferences. Files include committed profiles,
- * drafts, stopped profile caches and user overrides. The process lock excludes lease acquisition
+ * drafts, stopped profile caches and global user settings. The process lock excludes lease acquisition
  * and import. The nested repository lock keeps the rows and directories together.
  * After restoring, restart the app to reload its in-memory stores.
  */
@@ -97,11 +93,6 @@ class BackupManager(
     private val importedDao get() = database.importedDao()
     private val pendingDao get() = database.pendingDao()
     private val selectionDao get() = database.selectionDao()
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
 
     private val mihomoDir: File
         get() = File(context.filesDir, "mihomo").also {
@@ -219,23 +210,17 @@ class BackupManager(
 
     private fun ImportedEntity.toBackup() = BackupProfile(
         uuid, name, type.name, source, userAgent, ageSecretKey,
-        overrideIds.decodeOverrideIds(), overrideSortPreference.decodeOverrideIds(),
         interval, upload, download, total, expire, createdAt,
     )
 
     private fun PendingEntity.toBackup() = BackupProfile(
         uuid, name, type.name, source, userAgent, ageSecretKey,
-        overrideIds.decodeOverrideIds(), overrideSortPreference.decodeOverrideIds(),
         interval, upload, download, total, expire, createdAt,
     )
-
-    private fun BackupProfile.profileType(): ProfileType? =
-        runCatching { ProfileType.valueOf(type) }.getOrNull()
 
     private fun BackupProfile.toImportedEntity(): ImportedEntity? = profileType()?.let {
         ImportedEntity(
             uuid, name, it, source, userAgent, ageSecretKey,
-            overrideIds.encodeOverrideIds(), overrideSortPreference.encodeOverrideIds(),
             interval, upload, download, total, expire, createdAt,
         )
     }
@@ -243,7 +228,6 @@ class BackupManager(
     private fun BackupProfile.toPendingEntity(): PendingEntity? = profileType()?.let {
         PendingEntity(
             uuid, name, it, source, userAgent, ageSecretKey,
-            overrideIds.encodeOverrideIds(), overrideSortPreference.encodeOverrideIds(),
             interval, upload, download, total, expire, createdAt,
         )
     }
@@ -276,63 +260,6 @@ class BackupManager(
             snapshot.selections.forEach {
                 selectionDao.insert(SelectionEntity(it.uuid, it.proxy, it.selected))
             }
-        }
-    }
-
-    /**
-     * 单遍读归档：文件条目落进 staging，backup.json 留在内存（KB 级）并在读完后校验。
-     * 任何一步失败都只留下一个待删的 staging，正式目录未被触碰。
-     */
-    @OptIn(ExperimentalSerializationApi::class)
-    private fun extractToStaging(input: InputStream, staging: File): BackupSnapshot {
-        var snapshot: BackupSnapshot? = null
-        ZipInputStream(input.buffered()).use { zis ->
-            while (true) {
-                val entry = zis.nextEntry ?: break
-                val name = entry.name
-                if (entry.isDirectory) continue
-                if (name == ENTRY_SNAPSHOT) {
-                    if (snapshot != null) throw BackupException("Duplicate $ENTRY_SNAPSHOT")
-                    snapshot = json.decodeFromStream<BackupSnapshot>(zis)
-                    continue
-                }
-                if (!name.startsWith("$ENTRY_FILES_PREFIX/")) continue
-                val relative = name.removePrefix("$ENTRY_FILES_PREFIX/")
-                val parts = relative.split('/')
-                if (parts.any { it.isEmpty() || it == "." || it == ".." }) throw BackupException("Invalid entry: $name")
-                if (parts.first() !in RESTORE_TARGETS) throw BackupException("Unknown backup entry: $name")
-                when (parts.first()) {
-                    OVERRIDE_FILE -> if (parts.size != 1) throw BackupException("Invalid override file: $name")
-                    OVERRIDES_DIR -> if (parts.size != 2) throw BackupException("Invalid override path: $name")
-                    else -> if (parts.size < 3 || !PROFILE_UUID.matches(parts[1])) throw BackupException("Invalid profile path: $name")
-                }
-                if (parts.any { it in ProfileFileOps.GEODATA_FILES }) continue
-                if (parts.first() == PROFILE_CACHE && parts.any(::transientCacheEntry)) continue
-                val target = File(staging, relative)
-                Files.createDirectories(target.parentFile!!.toPath())
-                if (!target.createNewFile()) throw BackupException("Duplicate entry: $name")
-                target.outputStream().use { zis.copyTo(it) }
-            }
-        }
-        val manifest = snapshot ?: throw BackupException("$ENTRY_SNAPSHOT not found in archive")
-        validateProfileFiles(manifest, staging)
-        return manifest
-    }
-
-    private fun validateProfileFiles(manifest: BackupSnapshot, root: File) {
-        for (profiles in listOf(manifest.imported, manifest.pending)) {
-            for (profile in profiles) {
-                if (!PROFILE_UUID.matches(profile.uuid)) throw BackupException("Invalid profile ID: ${profile.uuid}")
-            }
-        }
-        for (profile in manifest.imported) {
-            if (profile.profileType() == null) continue
-            val relative = "imported/${profile.uuid}/config.yaml"
-            val config = File(root, relative)
-            if (config.canonicalFile != File(root.canonicalFile, relative) || !config.isFile || config.length() == 0L) {
-                throw BackupException("Missing or inaccessible imported configuration: $config")
-            }
-            ProfileRevision.readRevisionId(config.parentFile!!)
         }
     }
 
@@ -380,8 +307,89 @@ class BackupManager(
         private const val ENTRY_SNAPSHOT = "backup.json"
         private const val ENTRY_FILES_PREFIX = "files"
         private const val OVERRIDE_FILE = "override.user.json"
-        private const val OVERRIDES_DIR = "overrides"
         private const val PROFILE_CACHE = "profile-cache"
+        private const val RETIRED_OVERRIDES_DIR = "overrides"
+
+        private val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        private fun BackupProfile.profileType(): ProfileType? =
+            ProfileType.entries.firstOrNull { it.name == type }
+
+        /**
+         * 单遍读归档：文件条目落进 staging，backup.json 留在内存（KB 级）并在读完后校验。
+         * 任何一步失败都只留下一个待删的 staging，正式目录未被触碰。
+         */
+        @OptIn(ExperimentalSerializationApi::class)
+        internal fun extractToStaging(input: InputStream, staging: File): BackupSnapshot {
+            var snapshot: BackupSnapshot? = null
+            ZipInputStream(input.buffered()).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    val name = entry.name
+                    if (name == ENTRY_SNAPSHOT) {
+                        if (snapshot != null) throw BackupException("Duplicate $ENTRY_SNAPSHOT")
+                        snapshot = json.decodeFromStream<BackupSnapshot>(zis)
+                        continue
+                    }
+                    if (!name.startsWith("$ENTRY_FILES_PREFIX/") || name == "$ENTRY_FILES_PREFIX/") continue
+                    val relative = name.removePrefix("$ENTRY_FILES_PREFIX/").removeSuffix("/")
+                    val parts = relative.split('/')
+                    if (parts.any { it.isEmpty() || it == "." || it == ".." }) throw BackupException("Invalid entry: $name")
+                    val directory = parts.first()
+                    if (name.startsWith("$ENTRY_FILES_PREFIX/$RETIRED_OVERRIDES_DIR/")) continue
+                    if (directory !in RESTORE_TARGETS) throw BackupException("Unknown backup entry: $name")
+                    if (entry.isDirectory) continue
+                    when (directory) {
+                        OVERRIDE_FILE -> if (parts.size != 1) throw BackupException("Invalid override file: $name")
+                        else -> if (parts.size < 3 || !PROFILE_UUID.matches(parts[1])) throw BackupException("Invalid profile path: $name")
+                    }
+                    if (parts.any { it in ProfileFileOps.GEODATA_FILES }) continue
+                    if (directory == PROFILE_CACHE && parts.any(::transientCacheEntry)) continue
+                    val target = File(staging, relative)
+                    Files.createDirectories(target.parentFile!!.toPath())
+                    if (!target.createNewFile()) throw BackupException("Duplicate entry: $name")
+                    target.outputStream().use { zis.copyTo(it) }
+                }
+            }
+            val manifest = snapshot ?: throw BackupException("$ENTRY_SNAPSHOT not found in archive")
+            validateProfileFiles(manifest, staging)
+            return manifest
+        }
+
+        private fun validateProfileFiles(manifest: BackupSnapshot, root: File) {
+            val canonicalRoot = root.canonicalFile
+            val importedIds = HashSet<String>(manifest.imported.size)
+            for (profile in manifest.imported) {
+                validateProfileId(profile.uuid)
+                if (profile.profileType() == null) continue
+                val config = requireProfileConfig(canonicalRoot, "imported/${profile.uuid}/config.yaml")
+                if (config.length() == 0L) throw BackupException("Empty imported configuration: $config")
+                ProfileRevision.readRevisionId(config.parentFile!!)
+                importedIds += profile.uuid
+            }
+            for (profile in manifest.pending) {
+                validateProfileId(profile.uuid)
+                // 编辑已有订阅时，草稿可复用 imported 的配置；链接草稿可重新下载。
+                if (profile.type == ProfileType.File.name && profile.uuid !in importedIds) {
+                    requireProfileConfig(canonicalRoot, "pending/${profile.uuid}/config.yaml")
+                }
+            }
+        }
+
+        private fun validateProfileId(uuid: String) {
+            if (!PROFILE_UUID.matches(uuid)) throw BackupException("Invalid profile ID: $uuid")
+        }
+
+        private fun requireProfileConfig(root: File, relative: String): File {
+            val config = File(root, relative)
+            if (config.canonicalFile != config || !config.isFile) {
+                throw BackupException("Missing or inaccessible configuration: $config")
+            }
+            return config
+        }
 
         internal fun portableStringPrefs(prefs: Map<String, Any?>): Map<String, String> = buildMap {
             for ((key, value) in prefs) if (key in STRING_PREFS && value is String) put(key, value)
@@ -389,7 +397,7 @@ class BackupManager(
 
         private fun transientCacheEntry(name: String) = name == ".mishka" || name.startsWith(".prepare-")
 
-        private val RESTORE_TARGETS = listOf("imported", "pending", PROFILE_CACHE, OVERRIDES_DIR, OVERRIDE_FILE)
+        private val RESTORE_TARGETS = listOf("imported", "pending", PROFILE_CACHE, OVERRIDE_FILE)
         private val PROFILE_UUID = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
         // 只备份可跨设备恢复的偏好；允许列表同时限定键和值类型。

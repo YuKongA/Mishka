@@ -111,7 +111,7 @@ class LogViewModel : ViewModel() {
         val repo = repository ?: return
 
         logJob = viewModelScope.launch {
-            // 先读运行期生效的 log-level（已合并订阅配置、订阅覆写与全局覆写）：
+            // 先读合并全局覆写后生效的 log-level：
             // mihomo 的 /logs WS 按 query 参数过滤而不检查全局 log.Level()，
             // 必须由客户端按 silent 判定是否禁用日志，避免无日志时一直显示「等待日志...」。
             val effectiveLevel = fetchEffectiveLogLevel(repo) ?: return@launch

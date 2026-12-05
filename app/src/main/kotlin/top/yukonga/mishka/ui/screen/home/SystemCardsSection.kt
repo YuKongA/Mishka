@@ -37,6 +37,7 @@ import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import top.yukonga.mishka.R
 import top.yukonga.mishka.platform.NetworkAddressType
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
 import top.yukonga.mishka.ui.util.sheetContentSafePadding
 import top.yukonga.mishka.ui.util.sheetHeightTransition
@@ -51,9 +52,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassCard
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Close
-import top.yukonga.miuix.kmp.icon.glass.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -147,13 +145,14 @@ internal fun SubscriptionTrafficDialog(
     GlassBottomSheet(
         show = show,
         backdrop = LocalPageBackdrop.current,
+        progressiveBlur = true,
         title = stringResource(R.string.home_subscription_provider_traffic),
         onDismissRequest = onDismiss,
         startAction = {
             // 打开弹窗时已自动 GET 重读快照；此按钮触发真实更新（会消耗订阅服务器配额）
             IconButton(onClick = onUpdateAll, enabled = !isLoading) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Refresh,
+                    imageVector = AppSymbols.Refresh,
                     contentDescription = stringResource(R.string.home_provider_update_all),
                     tint = MiuixTheme.colorScheme.onBackground,
                 )
@@ -163,7 +162,7 @@ internal fun SubscriptionTrafficDialog(
             val dismiss = LocalDismissState.current
             IconButton(onClick = { dismiss?.invoke() }) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Close,
+                    imageVector = AppSymbols.Close1,
                     contentDescription = stringResource(R.string.common_close),
                     tint = MiuixTheme.colorScheme.onBackground,
                 )

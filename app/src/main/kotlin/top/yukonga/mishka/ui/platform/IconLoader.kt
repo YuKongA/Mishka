@@ -134,7 +134,7 @@ object IconLoader {
                     }
                     val bytes = response.readRawBytes()
                     val bitmap = bytes.decodeToImageBitmap()
-                    runCatching { IconDiskCache.put(url, bytes) }
+                    val _ = runCatching { IconDiskCache.put(url, bytes) }
                     put(url, bitmap)
                     bitmap
                 } catch (_: Exception) {
@@ -213,7 +213,7 @@ object IconLoader {
             failures.clear()
             resolvedProxy = null
         }
-        runCatching { withContext(Dispatchers.IO) { IconDiskCache.clear() } }
+        val _ = runCatching { withContext(Dispatchers.IO) { IconDiskCache.clear() } }
         _iconVersion.update { it + 1 }
     }
 }

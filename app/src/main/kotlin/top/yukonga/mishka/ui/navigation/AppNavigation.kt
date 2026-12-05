@@ -65,6 +65,7 @@ import top.yukonga.mishka.platform.FilePicker
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.StorageKeys
 import top.yukonga.mishka.platform.WifiPolicyController
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.LocalTopLayer
 import top.yukonga.mishka.ui.component.TopLayerHost
 import top.yukonga.mishka.ui.component.TopLayerState
@@ -80,10 +81,6 @@ import top.yukonga.mishka.ui.screen.connection.ConnectionScreen
 import top.yukonga.mishka.ui.screen.dns.DnsQueryScreen
 import top.yukonga.mishka.ui.screen.home.HomeScreen
 import top.yukonga.mishka.ui.screen.log.LogScreen
-import top.yukonga.mishka.ui.screen.overrides.OverrideEditScreen
-import top.yukonga.mishka.ui.screen.overrides.OverrideFileEditorScreen
-import top.yukonga.mishka.ui.screen.overrides.OverrideListScreen
-import top.yukonga.mishka.ui.screen.overrides.SubscriptionOverridesScreen
 import top.yukonga.mishka.ui.screen.provider.ProviderScreen
 import top.yukonga.mishka.ui.screen.proxy.ProxyScreen
 import top.yukonga.mishka.ui.screen.settings.AboutScreen
@@ -125,7 +122,6 @@ import top.yukonga.mishka.viewmodel.HomeViewModel
 import top.yukonga.mishka.viewmodel.LogViewModel
 import top.yukonga.mishka.viewmodel.MetaSettingsViewModel
 import top.yukonga.mishka.viewmodel.NetworkSettingsViewModel
-import top.yukonga.mishka.viewmodel.OverrideProfileViewModel
 import top.yukonga.mishka.viewmodel.ProviderViewModel
 import top.yukonga.mishka.viewmodel.ProxyViewModel
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
@@ -138,11 +134,6 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationRail
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Cloud
-import top.yukonga.miuix.kmp.icon.glass.ControlCenter
-import top.yukonga.miuix.kmp.icon.glass.HomeFill
-import top.yukonga.miuix.kmp.icon.glass.SettingsFill
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.NavEntryBuilder
@@ -214,7 +205,6 @@ fun AppNavigation(
     onThemeConfigChange: (ThemeConfig) -> Unit = {},
     homeViewModel: HomeViewModel? = null,
     subscriptionViewModel: SubscriptionViewModel? = null,
-    overrideProfileViewModel: OverrideProfileViewModel? = null,
     proxyViewModel: ProxyViewModel? = null,
     logViewModel: LogViewModel? = null,
     providerViewModel: ProviderViewModel? = null,
@@ -349,30 +339,6 @@ fun AppNavigation(
     val navTransition = if (suppressNavTransition) InstantNavTransition else NavTransitions.MiuixDefault
     val settingsDetailRenderer: @Composable (Route, (Route) -> Unit, () -> Unit) -> Unit = { route, onPush, onPop ->
         when (route) {
-            is Route.OverrideList -> overrideProfileViewModel?.let { vm ->
-                OverrideListScreen(
-                    viewModel = vm,
-                    onBack = onPop,
-                    onAdd = { onPush(Route.OverrideEdit()) },
-                    onEdit = { id -> onPush(Route.OverrideEdit(id)) },
-                    onEditFile = { id -> onPush(Route.OverrideFileEditor(id)) },
-                )
-            }
-
-            is Route.OverrideEdit -> overrideProfileViewModel?.let { vm ->
-                OverrideEditScreen(
-                    overrideId = route.id,
-                    viewModel = vm,
-                    onBack = onPop,
-                    onSaved = onPop,
-                    onPickFile = { callback -> filePicker?.pickYamlFile(callback) },
-                )
-            }
-
-            is Route.OverrideFileEditor -> overrideProfileViewModel?.let { vm ->
-                OverrideFileEditorScreen(route.id, vm, onBack = onPop)
-            }
-
             is Route.VpnSettings -> storage?.let {
                 VpnSettingsScreen(
                     storage = it,
@@ -611,17 +577,6 @@ fun AppNavigation(
                                         viewModel = it,
                                         onBack = { navigator.pop() },
                                         onSaved = { navigator.pop() },
-                                        onNavigateOverrides = { navigator.push(Route.SubscriptionOverrides(route.uuid)) },
-                                    )
-                                }
-                            }
-                            entry<Route.SubscriptionOverrides>(swipeDismiss = swipeDismiss) { route ->
-                                if (subscriptionViewModel != null && overrideProfileViewModel != null) {
-                                    SubscriptionOverridesScreen(
-                                        subscriptionId = route.uuid,
-                                        subscriptionViewModel = subscriptionViewModel,
-                                        overrideViewModel = overrideProfileViewModel,
-                                        onBack = { navigator.pop() },
                                     )
                                 }
                             }
@@ -673,15 +628,15 @@ fun AppNavigation(
                     val settingsLabel = stringResource(R.string.nav_settings)
                     val glassItems = remember(homeLabel, proxyLabel, subscriptionLabel, settingsLabel) {
                         listOf(
-                            GlassNavigationItem(icon = MiuixIcons.Glass.HomeFill, label = homeLabel, contentDescription = homeLabel),
-                            GlassNavigationItem(icon = MiuixIcons.Glass.ControlCenter, label = proxyLabel, contentDescription = proxyLabel),
+                            GlassNavigationItem(icon = AppSymbols.HomeScreen, label = homeLabel, contentDescription = homeLabel),
+                            GlassNavigationItem(icon = AppSymbols.ControlCenter, label = proxyLabel, contentDescription = proxyLabel),
                             GlassNavigationItem(
-                                icon = MiuixIcons.Glass.Cloud,
+                                icon = AppSymbols.CloudFill,
                                 label = subscriptionLabel,
                                 contentDescription = subscriptionLabel,
                             ),
                             GlassNavigationItem(
-                                icon = MiuixIcons.Glass.SettingsFill,
+                                icon = AppSymbols.Settings,
                                 label = settingsLabel,
                                 contentDescription = settingsLabel
                             ),
@@ -832,7 +787,6 @@ private fun MainPage(
                                         onNavigateWifiPolicy = { navigateSettings(Route.WifiPolicy) },
                                         onNavigateThemeSettings = { navigateSettings(Route.ThemeSettings) },
                                         onNavigateFileManager = { navigateSettings(Route.FileManager) },
-                                        onNavigateOverrides = { navigateSettings(Route.OverrideList) },
                                         onNavigateBackup = { navigateSettings(Route.BackupRestore) },
                                         onNavigateAbout = { navigateSettings(Route.About) },
                                         bootStartManager = bootStartManager,
@@ -921,7 +875,6 @@ private fun MainPage(
                             onNavigateWifiPolicy = { navigateSettings(Route.WifiPolicy) },
                             onNavigateThemeSettings = { navigateSettings(Route.ThemeSettings) },
                             onNavigateFileManager = { navigateSettings(Route.FileManager) },
-                            onNavigateOverrides = { navigateSettings(Route.OverrideList) },
                             onNavigateBackup = { navigateSettings(Route.BackupRestore) },
                             onNavigateAbout = { navigateSettings(Route.About) },
                             bootStartManager = bootStartManager,
@@ -947,31 +900,31 @@ private fun MainPage(
             val bottomBarBlurActive = bottomBarBackdrop != null
             val navigationItems = remember(homeLabel, proxyLabel, subscriptionLabel, settingsLabel) {
                 listOf(
-                    NavigationItem(label = homeLabel, icon = MiuixIcons.Glass.HomeFill),
-                    NavigationItem(label = proxyLabel, icon = MiuixIcons.Glass.ControlCenter),
-                    NavigationItem(label = subscriptionLabel, icon = MiuixIcons.Glass.Cloud),
-                    NavigationItem(label = settingsLabel, icon = MiuixIcons.Glass.SettingsFill),
+                    NavigationItem(label = homeLabel, icon = AppSymbols.HomeScreen),
+                    NavigationItem(label = proxyLabel, icon = AppSymbols.ControlCenter),
+                    NavigationItem(label = subscriptionLabel, icon = AppSymbols.CloudFill),
+                    NavigationItem(label = settingsLabel, icon = AppSymbols.Settings),
                 )
             }
             val glassNavigationItems = remember(homeLabel, proxyLabel, subscriptionLabel, settingsLabel) {
                 listOf(
                     GlassNavigationItem(
-                        icon = MiuixIcons.Glass.HomeFill,
+                        icon = AppSymbols.HomeScreen,
                         label = homeLabel,
                         contentDescription = homeLabel,
                     ),
                     GlassNavigationItem(
-                        icon = MiuixIcons.Glass.ControlCenter,
+                        icon = AppSymbols.ControlCenter,
                         label = proxyLabel,
                         contentDescription = proxyLabel,
                     ),
                     GlassNavigationItem(
-                        icon = MiuixIcons.Glass.Cloud,
+                        icon = AppSymbols.CloudFill,
                         label = subscriptionLabel,
                         contentDescription = subscriptionLabel,
                     ),
                     GlassNavigationItem(
-                        icon = MiuixIcons.Glass.SettingsFill,
+                        icon = AppSymbols.Settings,
                         label = settingsLabel,
                         contentDescription = settingsLabel,
                     ),
@@ -1156,9 +1109,6 @@ private fun Route.isSettingsPaneRoute(): Boolean = when (this) {
     is Route.ThemeSettings,
     is Route.FileManager,
     is Route.FileManagerEditor,
-    is Route.OverrideList,
-    is Route.OverrideEdit,
-    is Route.OverrideFileEditor,
     is Route.BackupRestore,
     is Route.About,
         -> true
@@ -1172,9 +1122,6 @@ private fun NavEntryBuilder.registerSettingsEntries(
     onPop: () -> Unit,
     settingsDetailRenderer: @Composable (Route, (Route) -> Unit, () -> Unit) -> Unit,
 ) {
-    entry<Route.OverrideList>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
-    entry<Route.OverrideEdit>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
-    entry<Route.OverrideFileEditor>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
     entry<Route.VpnSettings>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
     entry<Route.NetworkSettings>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
     entry<Route.MetaSettings>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }

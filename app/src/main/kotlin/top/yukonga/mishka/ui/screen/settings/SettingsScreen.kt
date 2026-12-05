@@ -57,7 +57,6 @@ fun SettingsScreen(
     onNavigateWifiPolicy: () -> Unit = {},
     onNavigateThemeSettings: () -> Unit = {},
     onNavigateFileManager: () -> Unit = {},
-    onNavigateOverrides: () -> Unit = {},
     onNavigateBackup: () -> Unit = {},
     onNavigateAbout: () -> Unit = {},
     bootStartManager: BootStartManager? = null,
@@ -178,16 +177,6 @@ fun SettingsScreen(
                             summary = stringResource(R.string.settings_file_manager_summary),
                             onClick = onNavigateFileManager,
                             holdDownState = selectedRoute is Route.FileManager || selectedRoute is Route.FileManagerEditor,
-                        )
-                    })
-                    add(CardItem("overrides") {
-                        ArrowPreference(
-                            title = stringResource(R.string.settings_overrides),
-                            summary = stringResource(R.string.settings_overrides_summary),
-                            onClick = onNavigateOverrides,
-                            holdDownState = selectedRoute is Route.OverrideList ||
-                                    selectedRoute is Route.OverrideEdit ||
-                                    selectedRoute is Route.OverrideFileEditor,
                         )
                     })
                     add(CardItem("backup") {

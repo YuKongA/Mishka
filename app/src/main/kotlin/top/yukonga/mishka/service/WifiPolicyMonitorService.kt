@@ -138,7 +138,7 @@ class WifiPolicyMonitorService : Service() {
 
     private fun unregisterNetworkCallback() {
         if (!networkCallbackRegistered) return
-        runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+        val _ = runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
         networkCallbackRegistered = false
     }
 

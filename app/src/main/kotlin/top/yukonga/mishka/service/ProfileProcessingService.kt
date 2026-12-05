@@ -1,13 +1,5 @@
 package top.yukonga.mishka.service
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.ProxyBuilder
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.Url
-import io.ktor.http.isSuccess
-import top.yukonga.mishka.data.bridge.CoreFetchResult
 import android.app.Service
 import android.content.Intent
 import android.os.Bundle
@@ -88,10 +80,6 @@ class ProfileProcessingService : Service() {
                         coroutineScope {
                             val dns = launch { observer.observe().collect { MishkaCoreBridge.updateSystemDns(it) } }
                             try {
-                                if (data.getBoolean("downloadOverride")) {
-                                    downloadOverride(stage, data.getString("url").orEmpty(), data.getString("proxy"))
-                                    return@coroutineScope CoreFetchResult()
-                                }
                                 MishkaCoreBridge.fetchAndValid(stage.path, data.getString("url").orEmpty(),
                                     data.getBoolean("force"), data.getString("proxy"), data.getString("ua").orEmpty(),
                                     data.getString("key").orEmpty()) { p ->
@@ -118,11 +106,13 @@ class ProfileProcessingService : Service() {
         requests[id] = job
         val death = IBinder.DeathRecipient { job.cancel() }
         job.invokeOnCompletion { error ->
-            runCatching { reply.binder.unlinkToDeath(death, 0) }
-            if (error != null) runCatching {
-                reply.send(ProfileProtocol.message(ProfileProtocol.ERROR, id, Bundle().apply {
-                    putString("error", (error.message ?: "Profile request stopped").take(ProfileProtocol.TEXT_LIMIT))
-                }))
+            val _ = runCatching { reply.binder.unlinkToDeath(death, 0) }
+            if (error != null) {
+                val _ = runCatching {
+                    reply.send(ProfileProtocol.message(ProfileProtocol.ERROR, id, Bundle().apply {
+                        putString("error", (error.message ?: "Profile request stopped").take(ProfileProtocol.TEXT_LIMIT))
+                    }))
+                }
             }
             main.post { requests.remove(id, job) }
         }
@@ -131,17 +121,6 @@ class ProfileProcessingService : Service() {
             job.start()
         } catch (_: RemoteException) {
             job.cancel()
-        }
-    }
-
-    private suspend fun downloadOverride(stage: File, url: String, proxyUrl: String?) {
-        HttpClient {
-            install(HttpTimeout) { requestTimeoutMillis = 30_000L }
-            if (proxyUrl != null) engine { proxy = ProxyBuilder.http(Url(proxyUrl)) }
-        }.use { client ->
-            val response = client.get(url)
-            check(response.status.isSuccess()) { "HTTP ${response.status.value}: ${response.status.description}" }
-            File(stage, "content").writeText(response.bodyAsText())
         }
     }
 

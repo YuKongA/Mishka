@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import top.yukonga.mishka.R
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.BackNavigationIcon
 import top.yukonga.mishka.ui.component.TopBarIconButton
 import top.yukonga.mishka.ui.component.blur.BlurredBar
@@ -67,8 +68,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Refresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
@@ -132,7 +131,7 @@ fun ProviderScreen(
                         actions = {
                             TopBarIconButton(
                                 onClick = { viewModel.updateAll() },
-                                glassIcon = MiuixIcons.Glass.Refresh,
+                                glassIcon = AppSymbols.Refresh,
                                 contentDescription = stringResource(R.string.subscription_update_all),
                             )
                         },
@@ -294,7 +293,7 @@ private fun ProviderItem(
                                     role = Role.Button,
                                     onClick = onUpdate,
                                 ),
-                            imageVector = MiuixIcons.Glass.Refresh,
+                            imageVector = AppSymbols.Refresh,
                             contentDescription = stringResource(R.string.provider_update),
                             colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary),
                         )

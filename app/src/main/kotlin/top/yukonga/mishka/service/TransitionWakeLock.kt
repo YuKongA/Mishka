@@ -42,7 +42,7 @@ internal object TransitionWakeLock {
 
     fun PowerManager.WakeLock?.releaseQuietly() {
         if (this == null) return
-        runCatching {
+        val _ = runCatching {
             if (isHeld) release()
         }
     }

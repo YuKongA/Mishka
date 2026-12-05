@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.yukonga.mishka.R
 import top.yukonga.mishka.domain.model.DnsAnswer
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.BackNavigationIcon
 import top.yukonga.mishka.ui.component.CardItem
 import top.yukonga.mishka.ui.component.GlassDialogTextButton
@@ -56,11 +57,9 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
-import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.icon.glass.Delete as GlassDelete
 
 @Composable
 fun DnsQueryScreen(
@@ -86,7 +85,7 @@ fun DnsQueryScreen(
                         actions = {
                             TopBarIconButton(
                                 onClick = { showCacheDialog = true },
-                                glassIcon = MiuixIcons.Glass.GlassDelete,
+                                glassIcon = AppSymbols.Delete,
                                 contentDescription = stringResource(R.string.dns_clear_cache),
                             )
                         },

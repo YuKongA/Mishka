@@ -23,7 +23,6 @@ import top.yukonga.mishka.MishkaApplication
 import top.yukonga.mishka.R
 import top.yukonga.mishka.data.repository.OverrideJsonStore
 import top.yukonga.mishka.data.repository.SubscriptionRepositoryImpl
-import top.yukonga.mishka.data.store.ProfileTransformWriter
 import top.yukonga.mishka.domain.model.resolveExternalController
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProxyServiceBridge
@@ -54,7 +53,6 @@ class MishkaTunService : VpnService() {
 
     // 取 Koin 单例而非自建：store 的内存值是权威值，自建实例读不到 UI 侧刚落的设置
     private val overrideStore: OverrideJsonStore by inject()
-    private val transformWriter: ProfileTransformWriter by inject()
     private val subscriptionRepository: SubscriptionRepositoryImpl by inject()
     private var foregroundReady = false
     private var commandJob: Job? = null
@@ -230,13 +228,12 @@ class MishkaTunService : VpnService() {
 
     private suspend fun startSession(subscriptionId: String): ProxyServiceStatus {
         ProfileFileOps.prepareBundledGeodata(this)
-        var transformPath: String? = null
-        lateinit var ageSecretKey: String
-        val lease = subscriptionRepository.withRuntimeSubscription(subscriptionId) { subscription ->
-            ageSecretKey = subscription.ageSecretKey
-            ProfileRevision.acquire(this, subscriptionId) { dir ->
-                transformPath = transformWriter.writeSnapshot(subscription, dir)?.absolutePath
-            }.also { revision = it }
+        val (lease, ageSecretKey) = subscriptionRepository.withProfileLock {
+            val subscription = checkNotNull(subscriptionRepository.queryImported(subscriptionId)) {
+                "Profile $subscriptionId not found"
+            }
+            val lease = ProfileRevision.acquire(this, subscriptionId).also { revision = it }
+            lease to subscription.ageSecretKey
         }
         currentCoroutineContext().ensureActive()
         val userOverride = overrideStore.load()
@@ -251,7 +248,6 @@ class MishkaTunService : VpnService() {
                 hijack = storage.getString(StorageKeys.VPN_DNS_HIJACKING, "true") == "true",
                 runtimeMode = storage.getString(StorageKeys.WIFI_POLICY_RUNTIME_MODE, ""),
             ),
-            transformPath = transformPath,
             ageSecretKey = ageSecretKey,
             externalController = controllerAddress,
             fallbackSecret = UUID.randomUUID().toString(),

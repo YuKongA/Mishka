@@ -4,7 +4,7 @@
 
 ## 页面与导航
 
-- 使用 miuix 组件和原生 `28.dp` 的 `MiuixIcons.Glass` 图标。主页状态水印使用已有矢量路径。返回和顶栏操作复用 `BackNavigationIcon`、`TopBarIconButton`。玻璃菜单在按钮和图标分别挂 `.glassPopupAnchor` 和 `.glassPopupAnchorContent`，通过 `TopLayer` 展示。分段标签用 `GlassSegmentedTabRow`，玻璃下拉用 `GlassDropdownPreference`。
+- 使用 miuix 组件和 `AppSymbols` 提供的 `28.dp` 符号图标。主页状态水印使用已有矢量路径。返回和顶栏操作复用 `BackNavigationIcon`、`TopBarIconButton`。玻璃菜单在按钮和图标分别挂 `.glassPopupAnchor` 和 `.glassPopupAnchorContent`，通过 `TopLayer` 展示。分段标签用 `GlassSegmentedTabRow`，玻璃下拉用 `GlassDropdownPreference`。
 - 自定义纯色背景用 `squircleBackground`，需要裁剪的图片用 `squircleClip`，交互面用 `squircleSurface` 裁住涟漪，条件可点击的背景在无交互时用 `squircleBackground`。
 - 页面使用 `Scaffold`、`BlurredBar` 内的 `AdaptiveTopAppBar` 和 `LazyColumn`。列表接入 `scrollEndHaptic`、`overScrollVertical` 和顶栏 nested scroll。页首是卡片或表单时留 `12.dp`，有 `SmallTitle` 或 `RestartRequiredHint` 时沿用组件间距。二级页用末尾的 `24.dp` 间距和导航栏 inset，四个主 Tab 将外层底栏间距传给列表的 `contentPadding`。
 - 主页面和每个二级页各自采样背景。启用模糊时顶栏用透明色，其他情况用 `surface`。根列表的 `layerBackdrop` 放在 `fillMaxSize()` 后、`horizontalCutoutPadding()` 前，保证横向缺口和侧栏缩进前已采样全宽。页面浮层通过 `PageBackdropBox` 或顶层宿主采样，采样层须排除浮层自身。About 顶栏与正文分别避让，顶栏的 `horizontalCutoutPadding` 使用 `applySidebarInset = false`，侧栏缩进由 `AdaptiveTopAppBar` 自行应用。

@@ -22,7 +22,6 @@ class ProfileRevision private constructor(private val uuid: String, val workDir:
             if (active !== this@ProfileRevision) return@synchronized
             try {
                 if (discardOnRelease) AppOwnedFiles.delete(workDir.parentFile!!)
-                else AppOwnedFiles.delete(File(workDir, ".mishka"))
             } finally { active = null }
         }
     }
@@ -51,7 +50,7 @@ class ProfileRevision private constructor(private val uuid: String, val workDir:
         }
 
         /** 调用方在 IO 持有 profileLock，直至租约交给 VPN 启动协程。 */
-        internal fun acquire(context: Context, subscriptionId: String, prepare: (File) -> Unit): ProfileRevision {
+        internal fun acquire(context: Context, subscriptionId: String): ProfileRevision {
             requireStopped()
             val imported = ProfileFileOps.getImportedDir(context, subscriptionId)
             check(ProfileFileOps.hasValidConfig(context, subscriptionId)) { "Missing profile configuration: $imported" }
@@ -74,7 +73,6 @@ class ProfileRevision private constructor(private val uuid: String, val workDir:
             require(work.canonicalFile == work.absoluteFile) { "Unsafe revision: $work" }
             ProfileFileOps.snapshotGeodata(imported, work)
             AppOwnedFiles.delete(File(work, ".mishka"))
-            prepare(work)
             ProfileFileOps.writeAtomically(last, revision)
             for (entry in cache.listFiles().orEmpty()) if (entry != work && entry != last) AppOwnedFiles.delete(entry)
             return ProfileRevision(subscriptionId, work).also { synchronized(leaseLock) { active = it } }

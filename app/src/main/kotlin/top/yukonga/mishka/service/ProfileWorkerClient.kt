@@ -21,7 +21,7 @@ import java.io.File
 /** One binding and reply endpoint per staged request. No connection or task is retained after acknowledgement. */
 class ProfileWorkerClient(private val context: Context) {
     suspend fun process(stage: File, url: String, force: Boolean, proxy: String?, userAgent: String,
-                        ageSecretKey: String, downloadOverride: Boolean = false,
+                        ageSecretKey: String,
                         onProgress: (CoreFetchProgress) -> Unit = {}): CoreFetchResult {
         val id = stage.name
         // Keep Binder a control channel, including when a pasted URL/header is malformed or absurdly long.
@@ -71,7 +71,6 @@ class ProfileWorkerClient(private val context: Context) {
                     putString("ua", userAgent)
                     putString("key", ageSecretKey)
                     putBoolean("force", force)
-                    putBoolean("downloadOverride", downloadOverride)
                 }).apply { replyTo = reply })
                 try {
                     for (p in progress) onProgress(p)
@@ -79,11 +78,13 @@ class ProfileWorkerClient(private val context: Context) {
                 } finally {
                     // Do not release the stage just because the requesting coroutine stopped waiting.
                     if (!terminal.isCompleted) withContext(NonCancellable) {
-                        runCatching { worker.send(ProfileProtocol.message(ProfileProtocol.CANCEL, id)) }
+                        val _ = runCatching { worker.send(ProfileProtocol.message(ProfileProtocol.CANCEL, id)) }
                         terminal.join()
                     }
                 }
-            } finally { runCatching { binder.unlinkToDeath(death, 0) } }
+            } finally {
+                val _ = runCatching { binder.unlinkToDeath(death, 0) }
+            }
         } finally { context.unbindService(connection) }
     }
 }

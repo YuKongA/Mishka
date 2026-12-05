@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,8 +45,10 @@ import androidx.compose.ui.unit.sp
 import top.yukonga.mishka.BuildConfig
 import top.yukonga.mishka.R
 import top.yukonga.mishka.platform.StartupProgress
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.GlassDialogTextButton
 import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
+import top.yukonga.mishka.ui.component.mirrorInRtl
 import top.yukonga.mishka.ui.theme.ActionKind
 import top.yukonga.mishka.ui.theme.ActionPalette
 import top.yukonga.mishka.ui.theme.RunState
@@ -62,9 +65,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassDialog
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.ChevronForward
-import top.yukonga.miuix.kmp.icon.glass.Refresh
 import top.yukonga.miuix.kmp.preference.RadioButtonLocation
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -120,6 +120,9 @@ internal fun StatusContent(
 
     var showModeDialog by remember { mutableStateOf(false) }
     var showTunStackDialog by remember { mutableStateOf(false) }
+    val chevronModifier = Modifier
+        .size(18.dp)
+        .mirrorInRtl(LocalLayoutDirection.current)
     val modeAnchorContent = @Composable { rowModifier: Modifier ->
         Row(
             modifier = rowModifier.fillMaxSize(),
@@ -140,9 +143,9 @@ internal fun StatusContent(
                 )
             }
             Icon(
-                imageVector = MiuixIcons.Glass.ChevronForward,
+                imageVector = AppSymbols.ChevronForward,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = chevronModifier,
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
             )
         }
@@ -168,9 +171,9 @@ internal fun StatusContent(
             }
             if (isRunning) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.ChevronForward,
+                    imageVector = AppSymbols.ChevronForward,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = chevronModifier,
                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
                 )
             }
@@ -318,7 +321,7 @@ internal fun StatusContent(
                         backgroundColor = restartColors.container,
                     ) {
                         Icon(
-                            imageVector = MiuixIcons.Glass.Refresh,
+                            imageVector = AppSymbols.Refresh,
                             contentDescription = stringResource(R.string.home_restart),
                             modifier = Modifier.graphicsLayer { rotationZ = rotation.value },
                             tint = restartColors.content,

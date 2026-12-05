@@ -34,6 +34,7 @@ import top.yukonga.mishka.platform.FilePicker
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.StorageKeys
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.BackNavigationIcon
 import top.yukonga.mishka.ui.component.CardItem
 import top.yukonga.mishka.ui.component.GlassDialogTextButton
@@ -53,9 +54,6 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Backup
-import top.yukonga.miuix.kmp.icon.glass.Import
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -246,7 +244,7 @@ private fun LocalBackupDialog(
             title = stringResource(R.string.backup_export_local),
             startAction = {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Backup,
+                    imageVector = AppSymbols.Backup,
                     contentDescription = null,
                     modifier = Modifier.padding(end = 16.dp),
                     tint = MiuixTheme.colorScheme.onSurface,
@@ -260,7 +258,7 @@ private fun LocalBackupDialog(
             title = stringResource(R.string.backup_restore_local),
             startAction = {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Import,
+                    imageVector = AppSymbols.Import,
                     contentDescription = null,
                     modifier = Modifier.padding(end = 16.dp),
                     tint = MiuixTheme.colorScheme.onSurface,
@@ -351,7 +349,7 @@ private fun WebDavDialog(
                     title = stringResource(R.string.backup_now),
                     startAction = {
                         Icon(
-                            imageVector = MiuixIcons.Glass.Backup,
+                            imageVector = AppSymbols.Backup,
                             contentDescription = null,
                             modifier = Modifier.padding(end = 16.dp),
                             tint = MiuixTheme.colorScheme.onSurface,
@@ -365,7 +363,7 @@ private fun WebDavDialog(
                     title = stringResource(R.string.backup_restore_now),
                     startAction = {
                         Icon(
-                            imageVector = MiuixIcons.Glass.Import,
+                            imageVector = AppSymbols.Import,
                             contentDescription = null,
                             modifier = Modifier.padding(end = 16.dp),
                             tint = MiuixTheme.colorScheme.onSurface,

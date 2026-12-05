@@ -92,6 +92,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.mishka.R
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.CardSegment
 import top.yukonga.mishka.ui.component.TopLayer
 import top.yukonga.mishka.ui.component.blur.BlurredBar
@@ -102,6 +103,7 @@ import top.yukonga.mishka.ui.component.blur.LocalTopAppBarTitleAlpha
 import top.yukonga.mishka.ui.component.blur.LocalTopBarExtraTopInset
 import top.yukonga.mishka.ui.component.blur.LocalTopBarStartInset
 import top.yukonga.mishka.ui.component.blur.rememberBlurBackdrop
+import top.yukonga.mishka.ui.component.mirrorInRtl
 import top.yukonga.mishka.ui.component.overScrollVertical
 import top.yukonga.mishka.ui.platform.IconLoader
 import top.yukonga.mishka.ui.theme.LocalContainerSize
@@ -133,12 +135,6 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.ChevronForward
-import top.yukonga.miuix.kmp.icon.glass.More
-import top.yukonga.miuix.kmp.icon.glass.Pin
-import top.yukonga.miuix.kmp.icon.glass.Refresh
-import top.yukonga.miuix.kmp.icon.glass.Unpin
 import top.yukonga.miuix.kmp.interfaces.HoldDownInteraction
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.squircle.squircleClip
@@ -148,7 +144,6 @@ import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.grid.items as gridItems
-import top.yukonga.miuix.kmp.icon.glass.Sort as GlassSort
 
 private class GroupRowsCacheEntry(
     val all: ImmutableList<String>,
@@ -366,7 +361,7 @@ private fun ProxyScreenContent(
                     ),
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Glass.GlassSort,
+                        imageVector = AppSymbols.Sort1,
                         contentDescription = stringResource(R.string.proxy_sort_title),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier
@@ -382,7 +377,7 @@ private fun ProxyScreenContent(
                     ),
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Glass.More,
+                        imageVector = AppSymbols.More,
                         contentDescription = stringResource(R.string.common_more),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier
@@ -508,9 +503,11 @@ private fun ProxyScreenContent(
                                             )
                                             Spacer(Modifier.width(8.dp))
                                             Image(
-                                                imageVector = MiuixIcons.Glass.ChevronForward,
+                                                imageVector = AppSymbols.ChevronForward,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(15.dp),
+                                                modifier = Modifier
+                                                    .size(15.dp)
+                                                    .mirrorInRtl(LocalLayoutDirection.current),
                                                 colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary),
                                             )
                                         }
@@ -656,7 +653,7 @@ private fun ProxyScreenContent(
                                                         modifier = Modifier.size(32.dp),
                                                     ) {
                                                         Icon(
-                                                            imageVector = MiuixIcons.Glass.Unpin,
+                                                            imageVector = AppSymbols.Unpin,
                                                             contentDescription = stringResource(R.string.proxy_unfix),
                                                             modifier = Modifier.size(18.dp),
                                                             tint = StatusColors.warning,
@@ -673,7 +670,7 @@ private fun ProxyScreenContent(
                                                         CircularProgressIndicator(size = 16.dp, strokeWidth = 2.dp)
                                                     } else {
                                                         Icon(
-                                                            imageVector = MiuixIcons.Glass.Refresh,
+                                                            imageVector = AppSymbols.Refresh,
                                                             contentDescription = stringResource(R.string.proxy_test_group_delay),
                                                             modifier = Modifier.size(18.dp),
                                                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -935,7 +932,7 @@ private fun ProxyScreenContent(
                 anchor = sortAnchor,
                 anchorContent = {
                     Icon(
-                        imageVector = MiuixIcons.Glass.GlassSort,
+                        imageVector = AppSymbols.Sort1,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(28.dp),
@@ -950,7 +947,7 @@ private fun ProxyScreenContent(
                 anchor = moreAnchor,
                 anchorContent = {
                     Icon(
-                        imageVector = MiuixIcons.Glass.More,
+                        imageVector = AppSymbols.More,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(28.dp),
@@ -1080,7 +1077,7 @@ private fun ProxyGroupHeader(
                 modifier = Modifier.size(24.dp),
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Unpin,
+                    imageVector = AppSymbols.Unpin,
                     contentDescription = stringResource(R.string.proxy_unfix),
                     modifier = Modifier.size(16.dp),
                     tint = StatusColors.warning,
@@ -1100,7 +1097,7 @@ private fun ProxyGroupHeader(
                 )
             } else {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Refresh,
+                    imageVector = AppSymbols.Refresh,
                     contentDescription = stringResource(R.string.proxy_test_group_delay),
                     modifier = Modifier.size(16.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -1110,14 +1107,15 @@ private fun ProxyGroupHeader(
         Spacer(Modifier.width(8.dp))
         val layoutDirection = LocalLayoutDirection.current
         Image(
-            imageVector = MiuixIcons.Glass.ChevronForward,
+            imageVector = AppSymbols.ChevronForward,
             contentDescription = null,
             modifier = Modifier
                 .size(15.dp)
                 .graphicsLayer {
-                    scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+                    val direction = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+                    scaleX = direction
                     val p = expandProgress?.floatValue ?: if (isExpanded) 1f else 0f
-                    rotationZ = lerp(0f, 90f, p)
+                    rotationZ = lerp(0f, 90f * direction, p)
                 },
             colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary),
         )
@@ -1317,7 +1315,7 @@ private fun ProxyNodeCard(
                 ) {
                     if (isFixed) {
                         Icon(
-                            imageVector = MiuixIcons.Glass.Pin,
+                            imageVector = AppSymbols.Pin,
                             contentDescription = stringResource(R.string.proxy_fixed),
                             modifier = Modifier.size(11.dp),
                             tint = StatusColors.warning,
@@ -1374,7 +1372,7 @@ private fun ProxyNodeCard(
                         )
 
                         else -> Icon(
-                            imageVector = MiuixIcons.Glass.Refresh,
+                            imageVector = AppSymbols.Refresh,
                             contentDescription = testNodeDelayLabel,
                             modifier = Modifier.size(14.dp),
                             tint = StatusColors.neutral,

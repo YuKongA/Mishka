@@ -16,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -26,11 +25,9 @@ import top.yukonga.mishka.R
 import top.yukonga.mishka.domain.model.ProfileType
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
 import top.yukonga.mishka.ui.component.BackNavigationIcon
-import top.yukonga.mishka.ui.component.CardItem
 import top.yukonga.mishka.ui.component.blur.BlurredBar
 import top.yukonga.mishka.ui.component.blur.PageBackdropBox
 import top.yukonga.mishka.ui.component.blur.rememberBlurBackdrop
-import top.yukonga.mishka.ui.component.groupedCardItems
 import top.yukonga.mishka.ui.component.overScrollVertical
 import top.yukonga.mishka.ui.util.horizontalCutoutPadding
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
@@ -43,7 +40,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -60,7 +56,6 @@ fun SubscriptionEditScreen(
     viewModel: SubscriptionViewModel,
     onBack: () -> Unit = {},
     onSaved: () -> Unit = {},
-    onNavigateOverrides: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val subscription = uiState.subscriptions.find { it.id == uuid }
@@ -190,29 +185,6 @@ fun SubscriptionEditScreen(
                         }
                     }
                 }
-
-                groupedCardItems(
-                    keyPrefix = "subscription_overrides",
-                    outerTopPadding = 6.dp,
-                    outerBottomPadding = 12.dp,
-                    items = listOf(
-                        CardItem("open") {
-                            ArrowPreference(
-                                title = stringResource(R.string.subscription_overrides),
-                                summary = if (subscription.overrideIds.isEmpty()) {
-                                    stringResource(R.string.subscription_override_none)
-                                } else {
-                                    pluralStringResource(
-                                        R.plurals.subscription_override_count,
-                                        subscription.overrideIds.size,
-                                        subscription.overrideIds.size,
-                                    )
-                                },
-                                onClick = onNavigateOverrides,
-                            )
-                        },
-                    ),
-                )
 
                 item {
                     TextButton(

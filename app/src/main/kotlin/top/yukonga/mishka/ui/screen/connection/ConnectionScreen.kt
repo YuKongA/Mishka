@@ -7,23 +7,23 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -52,13 +52,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.yukonga.mishka.R
 import top.yukonga.mishka.domain.model.ConnectionInfo
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.BackNavigationIcon
 import top.yukonga.mishka.ui.component.GlassDialogTextButton
 import top.yukonga.mishka.ui.component.TopBarIconButton
 import top.yukonga.mishka.ui.component.blur.BlurredBar
 import top.yukonga.mishka.ui.component.blur.LocalBlurEnabled
-import top.yukonga.mishka.ui.component.blur.LocalTopBarExtraTopInset
 import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
+import top.yukonga.mishka.ui.component.blur.LocalTopBarExtraTopInset
 import top.yukonga.mishka.ui.component.blur.PageBackdropBox
 import top.yukonga.mishka.ui.component.blur.rememberBlurBackdrop
 import top.yukonga.mishka.ui.component.overScrollVertical
@@ -78,14 +79,10 @@ import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
 import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
 import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Close
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.icon.glass.Delete as GlassDelete
-import top.yukonga.miuix.kmp.icon.glass.Search as GlassSearch
 
 @Composable
 fun ConnectionScreen(
@@ -128,12 +125,12 @@ fun ConnectionScreen(
                         actions = {
                             TopBarIconButton(
                                 onClick = { searchExpanded = true },
-                                glassIcon = MiuixIcons.Glass.GlassSearch,
+                                glassIcon = AppSymbols.Search,
                                 contentDescription = stringResource(R.string.connection_search),
                             )
                             TopBarIconButton(
                                 onClick = { showCloseAllDialog = true },
-                                glassIcon = MiuixIcons.Glass.GlassDelete,
+                                glassIcon = AppSymbols.Delete,
                                 contentDescription = stringResource(R.string.connection_close_all),
                             )
                         },
@@ -227,8 +224,8 @@ fun ConnectionScreen(
             searchTopPadding = searchTopPadding,
             blurEnabled = blurEnabled,
             horizontalInsetsModifier = Modifier.horizontalCutoutPadding(),
-            searchIcon = MiuixIcons.Glass.GlassSearch,
-            closeIcon = MiuixIcons.Glass.Close,
+            searchIcon = AppSymbols.Search,
+            closeIcon = AppSymbols.Close1,
         ) { query ->
             val filteredConnections = remember(query, uiState.connections) {
                 viewModel.filteredConnections(query)
@@ -418,7 +415,7 @@ private fun ConnectionItem(
                         role = Role.Button,
                         onClick = onClose,
                     ),
-                imageVector = MiuixIcons.Glass.Close,
+                imageVector = AppSymbols.Close1,
                 contentDescription = stringResource(R.string.common_close),
                 colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary),
             )

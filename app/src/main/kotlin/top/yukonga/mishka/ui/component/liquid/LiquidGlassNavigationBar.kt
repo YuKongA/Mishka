@@ -101,7 +101,7 @@ import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.Platform
 import top.yukonga.miuix.kmp.utils.platform
-import kotlin.math.PI
+import kotlin.math.TAU
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -138,7 +138,7 @@ private const val LIGHT_REF_Y = 0.7f
 private const val GRAVITY_DIR_THRESHOLD_SQ = 0.01f // |g_xy| > 0.1，约 6° 倾斜
 
 // 重力方向角量化步进（3°）：小于一个步进的方向变化肉眼不可辨，不值得一次重绘。
-private val GRAVITY_ANGLE_STEP_RAD = (3.0 * PI / 180.0).toFloat()
+private val GRAVITY_ANGLE_STEP_RAD = (TAU / 120).toFloat()
 
 /**
  * 返回屏幕平面内重力方向角（弧度，已量化到 3° 步进）的 [State]。
@@ -146,7 +146,7 @@ private val GRAVITY_ANGLE_STEP_RAD = (3.0 * PI / 180.0).toFloat()
  * 刻意只返回 State 而不在组合期读值：传感器以约 50Hz 无节流写入 tilt 快照状态，
  * 若在组合期读取，失效会上浮到整个调用方作用域造成每 tick 重组。消费方应把
  * `State.value` 的读取下沉到 drawBackdrop 的 highlight lambda 内（绘制阶段求值），
- * 让传感器更新只触发 draw 失效；derivedStateOf 的结构相等去重再把 draw 失效频率
+ * 让传感器更新只触发 draw 失效；computedStateOf 的等值去重再把 draw 失效频率
  * 从传感器速率降到方向真正跨过量化步进时。
  */
 @Composable
@@ -162,7 +162,7 @@ private fun rememberQuantizedGravityAngle(): State<Float> {
                 (atan2(gy, gx) / GRAVITY_ANGLE_STEP_RAD).roundToInt() * GRAVITY_ANGLE_STEP_RAD
             } else {
                 // 近水平放置时屏幕平面内的重力分量方向不稳定，固定指向 (0, -1)
-                (-PI / 2).toFloat()
+                (-TAU / 4).toFloat()
             }
         }
     }
@@ -177,8 +177,8 @@ private fun rememberGravityRotatedStroke(
     val gravityAngle = rememberQuantizedGravityAngle()
     return remember(gravityAngle, base, extraDegrees) {
         computedStateOf {
-            val rad = gravityAngle.value + (extraDegrees * PI / 180.0).toFloat()
-            val opposite = rad + PI.toFloat()
+            val rad = gravityAngle.value + (extraDegrees * (TAU / 360)).toFloat()
+            val opposite = rad + (TAU / 2).toFloat()
             base.copy(
                 primary = base.primary.copy(
                     x = LIGHT_REF_X + cos(rad),

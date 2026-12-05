@@ -85,7 +85,9 @@ object MishkaCoreBridge {
             try {
                 awaitCancellation()
             } finally {
-                if (!nativeDone.get()) runCatching { nativeCancel(token) }
+                if (!nativeDone.get()) {
+                    val _ = runCatching { nativeCancel(token) }
+                }
             }
         }
         val pollerJob = launchProgressPoller(this, token, onProgress)

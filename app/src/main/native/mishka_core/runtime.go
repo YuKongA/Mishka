@@ -38,7 +38,6 @@ import (
 type vpnRequest struct {
 	WorkDir            string          `json:"workDir"`
 	Override           json.RawMessage `json:"override"`
-	TransformPath      string          `json:"transformPath"`
 	AgeSecretKey       string          `json:"ageSecretKey"`
 	ExternalController string          `json:"externalController"`
 	FallbackSecret     string          `json:"fallbackSecret"`
@@ -263,13 +262,14 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 		return "", err
 	}
 	Const.SetHomeDir(r.WorkDir)
-	Const.SetConfig(filepath.Join(r.WorkDir, "config.yaml"))
+	configPath := filepath.Join(r.WorkDir, "config.yaml")
+	Const.SetConfig(configPath)
 	if r.AgeSecretKey != "" {
 		age.SetGlobalSecretKeys(r.AgeSecretKey)
 	}
-	data, err := readTransformedConfig(r.WorkDir, r.TransformPath, r.AgeSecretKey)
+	data, err := readProfileConfig(configPath, r.AgeSecretKey)
 	if err != nil {
-		return "", fmt.Errorf("transform: %w", err)
+		return "", err
 	}
 	raw, err := compileRaw(data, r.Override, r.WorkDir)
 	if err != nil {

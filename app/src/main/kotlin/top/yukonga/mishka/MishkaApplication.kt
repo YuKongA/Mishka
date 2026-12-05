@@ -77,7 +77,7 @@ class MishkaApplication : Application() {
             private set
 
         fun setEnableOnBackInvokedCallback(appInfo: ApplicationInfo, enable: Boolean) {
-            runCatching {
+            val _ = runCatching {
                 val method = ApplicationInfo::class.java.getDeclaredMethod(
                     "setEnableOnBackInvokedCallback",
                     Boolean::class.javaPrimitiveType,

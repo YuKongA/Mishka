@@ -35,6 +35,7 @@ import top.yukonga.mishka.platform.WifiPolicyAction
 import top.yukonga.mishka.platform.WifiPolicyController
 import top.yukonga.mishka.platform.showToast
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
+import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.BackNavigationIcon
 import top.yukonga.mishka.ui.component.CardItem
 import top.yukonga.mishka.ui.component.blur.BlurredBar
@@ -53,10 +54,6 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add
-import top.yukonga.miuix.kmp.icon.glass.Delete
-import top.yukonga.miuix.kmp.icon.glass.WiFi
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -366,7 +363,7 @@ private fun SsidInputRow(
         ) {
             Icon(
                 modifier = Modifier.size(28.dp),
-                imageVector = MiuixIcons.Glass.WiFi,
+                imageVector = AppSymbols.Wifi73Bars,
                 contentDescription = stringResource(R.string.wifi_policy_ssid_scan),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
@@ -389,7 +386,7 @@ private fun SsidInputRow(
         ) {
             Icon(
                 modifier = Modifier.size(28.dp),
-                imageVector = MiuixIcons.Glass.Add,
+                imageVector = AppSymbols.Add,
                 contentDescription = stringResource(R.string.wifi_policy_ssid_add),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
@@ -413,7 +410,7 @@ private fun SsidListItem(
             ) {
                 Icon(
                     modifier = Modifier.size(28.dp),
-                    imageVector = MiuixIcons.Glass.Delete,
+                    imageVector = AppSymbols.Delete,
                     contentDescription = stringResource(R.string.common_delete),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )

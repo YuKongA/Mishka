@@ -130,7 +130,8 @@ func runFetchAndValid(
 	previousHome, previousConfig := Const.Path.HomeDir(), Const.Path.Config()
 	resetProfileCache()
 	Const.SetHomeDir(workDir)
-	Const.SetConfig(filepath.Join(workDir, "config.yaml"))
+	configPath := filepath.Join(workDir, "config.yaml")
+	Const.SetConfig(configPath)
 	defer func() {
 		finish()
 		embedctx.Drain()
@@ -144,7 +145,6 @@ func runFetchAndValid(
 		effectiveUA = currentUserAgent()
 	}
 
-	configPath := filepath.Join(workDir, "config.yaml")
 	result := &FetchResult{}
 
 	if force {
@@ -166,13 +166,7 @@ func runFetchAndValid(
 		}
 	}
 
-	transform := filepath.Join(workDir, ".mishka", "transform.json")
-	if _, err := os.Stat(transform); os.IsNotExist(err) {
-		transform = ""
-	} else if err != nil {
-		return nil, err
-	}
-	raw, err := readTransformedConfig(workDir, transform, "")
+	raw, err := readProfileConfig(configPath, "")
 	if err != nil {
 		return nil, err
 	}
