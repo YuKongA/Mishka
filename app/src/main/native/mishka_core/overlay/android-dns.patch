@@ -208,14 +208,14 @@
 @@ -42,0 +43 @@
 +	"mishka_core/embedctx"
 @@ -84,0 +86,8 @@
-+	_ = applyConfig(cfg, force, nil)
++	_ = applyConfig(cfg, force, nil, nil)
 +}
 +
-+func ApplyConfigForVPN(cfg *config.Config, force bool) error {
-+	return applyConfig(cfg, force, func(pv P.RuleProvider) bool { return pv.Count() == 0 })
++func ApplyConfigForVPN(cfg *config.Config, force bool, selections map[string]string) error {
++	return applyConfig(cfg, force, selections, func(pv P.RuleProvider) bool { return pv.Count() == 0 })
 +}
 +
-+func applyConfig(cfg *config.Config, force bool, requiresInitial func(P.RuleProvider) bool) error {
++func applyConfig(cfg *config.Config, force bool, selections map[string]string, requiresInitial func(P.RuleProvider) bool) error {
 @@ -100,0 +110 @@
 +	embedctx.ReportStartup(embedctx.ApplyingRules, "", 0, 0)
 @@ -105 +115,4 @@
@@ -229,15 +229,37 @@
 @@ -115 +129 @@
 -	loadProvider(cfg.Providers)
 +	loadProvider(cfg.Providers, embedctx.LoadingProxyProviders, nil)
-@@ -117 +131,4 @@
+@@ -116,0 +131,21 @@
++	// 等 provider 节点载入后再校验成员；恢复选择时不能触发同步拨测。
++	for group, selected := range selections {
++		proxy := cfg.Proxies[group]
++		if proxy == nil {
++			continue
++		}
++		selector, ok := proxy.Adapter().(interface {
++			outboundgroup.SelectAble
++			Proxies() []C.Proxy
++		})
++		if !ok {
++			continue
++		}
++		for _, candidate := range selector.Proxies() {
++			if candidate.Name() == selected {
++				selector.ForceSet(selected)
++				break
++			}
++		}
++	}
++
+@@ -117 +152,4 @@
 -	loadProvider(cfg.RuleProviders)
 +	if err := loadProvider(cfg.RuleProviders, embedctx.LoadingRuleProviders, requiresInitial); err != nil {
 +		tunnel.OnSuspend()
 +		return err
 +	}
-@@ -122,0 +140 @@
+@@ -122,0 +161 @@
 +	return nil
-@@ -318 +336,28 @@
+@@ -318 +357,28 @@
 -func loadProvider[T P.Provider](providers map[string]T) {
 +func loadProvider[T P.Provider](providers map[string]T, stage int, requiresInitial func(T) bool) error {
 +	total := 0
@@ -267,17 +289,17 @@
 +	}
 +	var failed sync.Once
 +	var failure error
-@@ -324,0 +370,2 @@
+@@ -324,0 +391,2 @@
 +			report(name, false)
 +			defer report(name, true)
-@@ -326,0 +374,2 @@
+@@ -326,0 +395,2 @@
 +		// Initial 可能启动后台刷新，先记录配置是否已有内联兜底。
 +		required := requiresInitial != nil && requiresInitial(pv)
-@@ -327,0 +377,5 @@
+@@ -327,0 +398,5 @@
 +			if required {
 +				failed.Do(func() {
 +					failure = fmt.Errorf("rule provider %q has no usable rules", name)
 +				})
 +			}
-@@ -352,0 +407 @@
+@@ -352,0 +428 @@
 +	return failure

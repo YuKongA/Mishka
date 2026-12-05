@@ -223,7 +223,7 @@ rules: ['MATCH,DIRECT']
 	gate := waitingRuleProvider{cfg.RuleProviders["waiting"], make(chan struct{}), make(chan struct{})}
 	cfg.RuleProviders["waiting"] = gate
 	applied := make(chan error, 1)
-	go func() { applied <- s.applyConfig(cfg); close(applied) }()
+	go func() { applied <- s.applyConfig(cfg, nil); close(applied) }()
 	defer func() {
 		close(gate.release)
 		if err := <-applied; err != nil {

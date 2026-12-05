@@ -68,23 +68,33 @@
 +			}
 --- a/adapter/adapter.go
 +++ b/adapter/adapter.go
-@@ -167,2 +166,0 @@
+@@ -18,0 +19 @@
++	"mishka_core/embedctx"
+@@ -167,2 +167,0 @@
 -	var satisfied bool
 -
-@@ -189,5 +186,0 @@
+@@ -189,5 +187,0 @@
 -		if !satisfied {
 -			record.Delay = 0
 -			alive = false
 -		}
 -
-@@ -276 +269,3 @@
+@@ -198,0 +193,3 @@
++		if err == nil {
++			embedctx.NotifyProxyHealthChanged(url)
++		}
+@@ -276 +273,3 @@
 -	satisfied = resp != nil && (expectedStatus == nil || expectedStatus.Check(uint16(resp.StatusCode)))
 +	if expectedStatus != nil && !expectedStatus.Check(uint16(resp.StatusCode)) {
 +		return 0, fmt.Errorf("unexpected HTTP status: %d", resp.StatusCode)
 +	}
 --- a/hub/route/server.go
 +++ b/hub/route/server.go
-@@ -388,7 +388,12 @@
+@@ -127,0 +128,3 @@
++		if embedMode {
++			r.Get("/startup/egress", awaitStartupEgress)
++		}
+@@ -388,7 +391,12 @@
  	t := statistic.DefaultManager
  	buf := &bytes.Buffer{}
  	var err error
@@ -98,7 +108,7 @@
  		buf.Reset()
  		up, down := t.Now()
  		upTotal, downTotal := t.Total()
-@@ -435,7 +440,12 @@
+@@ -435,7 +443,12 @@
  	buf := &bytes.Buffer{}
  	var err error
  	first := true
@@ -112,7 +122,7 @@
  		buf.Reset()
  
  		inuse := t.Memory()
-@@ -527,7 +537,18 @@
+@@ -527,7 +540,18 @@
  		close(ch)
  	}()
  
@@ -132,7 +142,7 @@
  		if logM.LogLevel < level {
  			continue
  		}
-@@ -572,3 +593,7 @@
+@@ -572,3 +596,7 @@
  func version(w http.ResponseWriter, r *http.Request) {
  	render.JSON(w, r, render.M{"meta": C.Meta, "version": C.Version})
  }
@@ -153,3 +163,134 @@
  	if !embedMode { // disallow upgrade core/geo in embed mode
  		r.Post("/", upgradeCore)
  		r.Post("/geo", updateGeoDatabases)
+--- /dev/null
++++ b/hub/route/mishka_startup_egress.go
+@@ -0,0 +1,39 @@
++package route
++
++import (
++	"context"
++	"net/netip"
++	"time"
++
++	"github.com/metacubex/chi/render"
++	"github.com/metacubex/http"
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/listener"
++	"github.com/metacubex/mihomo/tunnel"
++)
++
++func awaitStartupEgress(w http.ResponseWriter, r *http.Request) {
++	host := r.URL.Query().Get("host")
++	if host == "" {
++		render.Status(r, http.StatusBadRequest)
++		render.JSON(w, r, ErrBadRequest)
++		return
++	}
++	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
++	defer cancel()
++	loopback := netip.AddrFrom4([4]byte{127, 0, 0, 1})
++	tunnel.AwaitStartupEgress(ctx, &C.Metadata{
++		NetWork: C.TCP,
++		Type:    C.HTTP,
++		SrcIP:   loopback,
++		InIP:    loopback,
++		InName:  "DEFAULT-MIXED",
++		InPort:  uint16(listener.GetPorts().MixedPort),
++		Host:    host,
++		DstPort: 80,
++	})
++	if r.Context().Err() != nil {
++		return
++	}
++	render.NoContent(w, r)
++}
+--- /dev/null
++++ b/tunnel/mishka_startup_egress.go
+@@ -0,0 +1,24 @@
++package tunnel
++
++import (
++	"context"
++
++	C "github.com/metacubex/mihomo/constant"
++)
++
++// AwaitStartupEgress follows the rule-selected groups before the homepage starts timing.
++func AwaitStartupEgress(ctx context.Context, metadata *C.Metadata) {
++	proxy, _, err := resolveMetadata(metadata)
++	if err != nil {
++		return
++	}
++	for remaining := len(proxies); proxy != nil && remaining > 0; remaining-- {
++		if group, ok := proxy.Adapter().(interface {
++			AwaitStartupSelection(context.Context) C.Proxy
++		}); ok {
++			proxy = group.AwaitStartupSelection(ctx)
++		} else {
++			proxy = proxy.Unwrap(metadata, false)
++		}
++	}
++}
+--- a/adapter/outboundgroup/urltest.go
++++ b/adapter/outboundgroup/urltest.go
+@@ -6,0 +7,2 @@
++	"mishka_core/embedctx"
++	"sync"
+@@ -27,0 +30 @@
++	fastMu         sync.Mutex
+@@ -51,0 +55,2 @@
++	u.fastMu.Lock()
++	defer u.fastMu.Unlock()
+@@ -103,0 +109,6 @@
++	u.fastMu.Lock()
++	defer u.fastMu.Unlock()
++	return u.fastLocked(touch)
++}
++
++func (u *URLTest) fastLocked(touch bool) C.Proxy {
+@@ -150,0 +162,44 @@
++// AwaitStartupSelection refreshes a cached untested choice when a candidate becomes usable.
++func (u *URLTest) AwaitStartupSelection(ctx context.Context) C.Proxy {
++	for _, provider := range u.Providers() {
++		if checks, ok := provider.(interface{ SchedulesHealthCheck(string) bool }); ok && checks.SchedulesHealthCheck(u.testUrl) {
++			return u.awaitHealthResult(ctx)
++		}
++	}
++	return u.fast(false)
++}
++
++func (u *URLTest) awaitHealthResult(ctx context.Context) C.Proxy {
++	for {
++		changed := embedctx.ProxyHealthChanges(u.testUrl)
++		if proxy := u.startupSelection(); proxy != nil {
++			return proxy
++		}
++		select {
++		case <-changed:
++		case <-ctx.Done():
++			return nil
++		}
++	}
++}
++
++func (u *URLTest) startupSelection() C.Proxy {
++	u.fastMu.Lock()
++	defer u.fastMu.Unlock()
++	if u.selected != "" {
++		return u.fastLocked(false)
++	}
++	for _, proxy := range u.GetProxies(false) {
++		if proxy.LastDelayForTestUrl(u.testUrl) == 0xffff {
++			continue
++		}
++		cached := u.fastLocked(false)
++		if cached.LastDelayForTestUrl(u.testUrl) != 0xffff {
++			return cached
++		}
++		u.fastSingle.Reset()
++		return u.fastLocked(false)
++	}
++	return nil
++}
++

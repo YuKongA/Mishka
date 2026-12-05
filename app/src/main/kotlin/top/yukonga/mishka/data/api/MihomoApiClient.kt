@@ -71,6 +71,13 @@ class MihomoApiClient(
     suspend fun getConfig(): MihomoConfig =
         client.get("$baseUrl/configs").body()
 
+    suspend fun awaitStartupEgress(host: String) {
+        val response = client.get("$baseUrl/startup/egress") {
+            url { parameters.append("host", host) }
+        }
+        ensureSuccess(response, "startup egress")
+    }
+
     // === 代理 ===
 
     suspend fun getProxies(): ProxiesResponse =

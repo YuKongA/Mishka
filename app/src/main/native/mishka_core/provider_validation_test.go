@@ -242,7 +242,7 @@ rules: ['RULE-SET,required,REJECT', 'MATCH,DIRECT']
 			cfg := parseRuntimeConfig(t, []byte(data), "")
 			s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
 			defer s.stop()
-			err := s.applyConfig(cfg)
+			err := s.applyConfig(cfg, nil)
 			if withFallback && err != nil || !withFallback && (err == nil || !strings.Contains(err.Error(), `rule provider "required"`)) {
 				t.Errorf("startup error = %v, fallback = %t", err, withFallback)
 			}
@@ -525,7 +525,7 @@ rules: ['MATCH,DIRECT']
 	}
 	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
 	defer s.stop()
-	if err := s.applyConfig(cfg); err != nil {
+	if err := s.applyConfig(cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	proxies := cfg.Providers["remote"].Proxies()

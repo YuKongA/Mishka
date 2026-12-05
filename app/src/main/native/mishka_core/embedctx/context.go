@@ -14,6 +14,9 @@ type scope struct {
 	wg        sync.WaitGroup
 	startupMu sync.Mutex
 	startup   StartupReporter
+
+	healthMu      sync.Mutex
+	healthChanged map[string]chan struct{}
 }
 
 var current atomic.Pointer[scope]

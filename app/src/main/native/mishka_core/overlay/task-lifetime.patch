@@ -68,7 +68,15 @@
  	}
  	return nil
  }
-@@ -107,7 +108,8 @@
+@@ -98,0 +100,7 @@
++func (bp *baseProvider) SchedulesHealthCheck(url string) bool {
++	hc := bp.healthCheck
++	hc.mu.Lock()
++	defer hc.mu.Unlock()
++	return hc.auto() && (hc.url == url || hc.extra[url] != nil)
++}
++
+@@ -107,7 +115,8 @@
  	bp.version += 1
  	bp.healthCheck.setProxies(proxies)
  	if bp.healthCheck.auto() {
@@ -78,7 +86,7 @@
  	}
  }
  
-@@ -160,4 +162,7 @@
+@@ -160,4 +170,7 @@
 -	if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name()); subscriptionInfo != "" {
 -		pp.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
 +	if vehicle, ok := pp.Vehicle().(*resource.HTTPVehicle); ok {

@@ -39,7 +39,7 @@ rules: ['GEOSITE,geolocation-!cn,REJECT', 'RULE-SET,local-rules,REJECT', 'MATCH,
 `, origin.URL)), "")
 	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
 	defer s.stop()
-	if err := s.applyConfig(cfg); err != nil {
+	if err := s.applyConfig(cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	end()
@@ -110,7 +110,7 @@ rules: ['RULE-SET,fast,REJECT', 'RULE-SET,slow,REJECT', 'MATCH,DIRECT']
 	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
 	defer s.stop()
 	applied := make(chan error, 1)
-	go func() { applied <- s.applyConfig(cfg); close(applied) }()
+	go func() { applied <- s.applyConfig(cfg, nil); close(applied) }()
 	defer func() { cancel(); <-applied }()
 	for range 2 {
 		select {

@@ -28,6 +28,7 @@ interface MihomoRepository {
 
     suspend fun getVersion(): Result<MihomoVersion>
     suspend fun getConfig(): Result<MihomoConfig>
+    suspend fun awaitStartupEgress(host: String): Result<Unit>
     suspend fun getProxies(): Result<ProxiesResponse>
     suspend fun getGroups(): Result<GroupsResponse>
     suspend fun selectProxy(group: String, name: String): Result<Unit>

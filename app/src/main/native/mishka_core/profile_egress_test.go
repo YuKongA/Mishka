@@ -58,7 +58,7 @@ func TestProfileEgressAcrossProcesses(t *testing.T) {
 	cfg := parseRuntimeConfig(t, []byte("rules: ['IN-TYPE,INNER,DIRECT', 'MATCH,REJECT']\n"), "")
 	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
 	defer s.stop()
-	if err := s.applyConfig(cfg); err != nil {
+	if err := s.applyConfig(cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	name := fmt.Sprintf("@mishka-profile-process-%d", os.Getpid())
@@ -141,7 +141,7 @@ rules: ['AND,((IN-TYPE,INNER),(DOMAIN,profile.test)),DIRECT', 'MATCH,REJECT']
 `), "")
 	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
 	defer s.stop()
-	if err := s.applyConfig(cfg); err != nil {
+	if err := s.applyConfig(cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	name := fmt.Sprintf("@mishka-profile-test-%d", os.Getpid())

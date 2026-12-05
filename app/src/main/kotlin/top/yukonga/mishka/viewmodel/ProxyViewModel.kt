@@ -96,9 +96,6 @@ class ProxyViewModel(
     // 晚于新 client 的写入，把刚切走的旧订阅代理组覆盖回来
     private var loadJob: Job? = null
 
-    /** 已对哪条连接恢复过保存的组选择，保证每条连接只推一次 */
-    private var selectionsRestoredFor: MihomoRepository? = null
-
     private var delayScope: CoroutineScope? = null
 
     private data class ProviderProbe(val name: String, val testUrl: String, val expectedStatus: String)
@@ -221,13 +218,6 @@ class ProxyViewModel(
                     }
                     .toPersistentList()
                 _uiState.value = _uiState.value.copy(groups = groups, mode = mode)
-
-                // 「恢复已保存选择」是每条连接做一次的事。挂在每次 loadProxies 上会让切代理
-                // Tab、每次测速都把用户在其它客户端做的选择强推回去，还多出 N 次 PUT
-                if (selectionsRestoredFor !== repo) {
-                    selectionsRestoredFor = repo
-                    restoreSelections(repo, groups)
-                }
             }.onFailure {
                 // 只存原因，前缀文案由渲染方本地化；describe 兜住 Ktor 无参异常的 null message
                 Log.w(TAG, "loadProxies failed", it)
@@ -261,10 +251,7 @@ class ProxyViewModel(
         }
     }
 
-    /**
-     * 解除固定。selections 记录必须一并删，它是 restoreSelections 的数据源，
-     * 留着会在下次连接时把钉子推回去
-     */
+    /** 解除固定时清除保存的选择，否则下次启动会重新固定。 */
     fun unfixProxy(group: String) {
         val repo = repository ?: return
         viewModelScope.launch {
@@ -364,38 +351,6 @@ class ProxyViewModel(
         val uuid = getActiveUuid() ?: return
         val dao = selectionDao ?: return
         dao.remove(uuid = uuid, proxy = group)
-    }
-
-    private suspend fun restoreSelections(repo: MihomoRepository, groups: ImmutableList<ProxyGroupUi>) {
-        val uuid = getActiveUuid() ?: return
-        val dao = selectionDao ?: return
-        val selections = dao.queryByUUID(uuid)
-        if (selections.isEmpty()) return
-
-        val selectionMap = selections.associate { it.proxy to it.selected }
-        val updatedGroups = groups.toMutableList()
-
-        for ((index, group) in groups.withIndex()) {
-            if (!group.isSelectable) continue
-            val saved = selectionMap[group.name] ?: continue
-            if (saved !in group.all) continue
-            // 非 Selector 组必须比 fixed：其 now 是择优结果，恰好等于 saved 时
-            // 跳过会让该组停在未固定态
-            if (saved == (if (group.isSelector) group.now else group.fixed)) continue
-
-            repo.selectProxy(group.name, saved).onSuccess {
-                updatedGroups[index] = if (group.isSelector) {
-                    group.copy(now = saved)
-                } else {
-                    group.copy(now = saved, fixed = saved)
-                }
-            }
-        }
-
-        // 期间跑过 Room 查询与若干 selectProxy，repo 可能已被换掉；loadJob.cancel 之外
-        // 再校一次身份，否则旧连接的恢复结果会覆盖新订阅的组
-        if (repository !== repo) return
-        _uiState.value = _uiState.value.copy(groups = updatedGroups.toPersistentList())
     }
 
     companion object {

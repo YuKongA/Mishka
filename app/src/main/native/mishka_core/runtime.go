@@ -37,15 +37,16 @@ import (
 )
 
 type vpnRequest struct {
-	WorkDir            string          `json:"workDir"`
-	Override           json.RawMessage `json:"override"`
-	AgeSecretKey       string          `json:"ageSecretKey"`
-	ExternalController string          `json:"externalController"`
-	FallbackSecret     string          `json:"fallbackSecret"`
-	ProfileEgress      string          `json:"profileEgress"`
-	Gateway            string          `json:"gateway"`
-	SystemDNS          []string        `json:"systemDns"`
-	NetworkHandle      int64           `json:"networkHandle"`
+	WorkDir            string            `json:"workDir"`
+	Override           json.RawMessage   `json:"override"`
+	AgeSecretKey       string            `json:"ageSecretKey"`
+	ExternalController string            `json:"externalController"`
+	FallbackSecret     string            `json:"fallbackSecret"`
+	ProfileEgress      string            `json:"profileEgress"`
+	Gateway            string            `json:"gateway"`
+	SystemDNS          []string          `json:"systemDns"`
+	NetworkHandle      int64             `json:"networkHandle"`
+	Selections         map[string]string `json:"selections"`
 }
 
 type vpnSession struct {
@@ -311,7 +312,7 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	if err = s.ctx.Err(); err != nil {
 		return "", err
 	}
-	if err = s.applyConfig(cfg); err != nil {
+	if err = s.applyConfig(cfg, r.Selections); err != nil {
 		return "", err
 	}
 	if err = s.ctx.Err(); err != nil {
@@ -353,9 +354,9 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	return raw.Secret, nil
 }
 
-func (s *vpnSession) applyConfig(cfg *config.Config) error {
+func (s *vpnSession) applyConfig(cfg *config.Config, selections map[string]string) error {
 	s.applied = true
-	return executor.ApplyConfigForVPN(cfg, true)
+	return executor.ApplyConfigForVPN(cfg, true, selections)
 }
 
 func (s *vpnSession) prepareProfileEgress(name string) {

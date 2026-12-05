@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import top.yukonga.mishka.MishkaApplication
 import top.yukonga.mishka.R
+import top.yukonga.mishka.data.database.SelectionDao
 import top.yukonga.mishka.data.repository.OverrideJsonStore
 import top.yukonga.mishka.data.repository.SubscriptionRepositoryImpl
 import top.yukonga.mishka.domain.model.resolveExternalController
@@ -55,6 +56,7 @@ class MishkaTunService : VpnService() {
     // 取 Koin 单例而非自建：store 的内存值是权威值，自建实例读不到 UI 侧刚落的设置
     private val overrideStore: OverrideJsonStore by inject()
     private val subscriptionRepository: SubscriptionRepositoryImpl by inject()
+    private val selectionDao: SelectionDao by inject()
     private var foregroundReady = false
     private var commandJob: Job? = null
     private var notificationRefreshJob: Job? = null
@@ -229,12 +231,13 @@ class MishkaTunService : VpnService() {
 
     private suspend fun startSession(subscriptionId: String): ProxyServiceStatus {
         ProfileFileOps.prepareBundledGeodata(this)
-        val (lease, ageSecretKey) = subscriptionRepository.withProfileLock {
+        val (lease, ageSecretKey, selections) = subscriptionRepository.withProfileLock {
             val subscription = checkNotNull(subscriptionRepository.queryImported(subscriptionId)) {
                 "Profile $subscriptionId not found"
             }
             val lease = ProfileRevision.acquire(this, subscriptionId).also { revision = it }
-            lease to subscription.ageSecretKey
+            val selections = selectionDao.queryByUUID(subscriptionId).associate { it.proxy to it.selected }
+            Triple(lease, subscription.ageSecretKey, selections)
         }
         currentCoroutineContext().ensureActive()
         val userOverride = overrideStore.load()
@@ -259,6 +262,7 @@ class MishkaTunService : VpnService() {
             },
             networkHandle = network.handle,
             systemDns = network.servers,
+            selections = selections,
         )
         val config = ConfigGenerator.encode(request)
         val httpListener = if (storage.getString(StorageKeys.VPN_SYSTEM_PROXY, "true") != "false") {

@@ -19,6 +19,7 @@ object ConfigGenerator {
         val gateway: String,
         val networkHandle: Long,
         val systemDns: List<String>,
+        val selections: Map<String, String>,
     )
 
     @Serializable
