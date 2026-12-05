@@ -91,7 +91,6 @@ internal fun OverviewCardsContent(
     onSpeedClick: () -> Unit = {},
     onSubscriptionClick: () -> Unit = {},
 ) {
-    SmallTitle(text = stringResource(R.string.home_overview))
     SpeedHeroCard(
         speed = speed,
         isRunning = state.isRunning,
