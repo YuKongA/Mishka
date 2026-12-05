@@ -43,7 +43,8 @@ type vpnRequest struct {
 	ExternalController string            `json:"externalController"`
 	FallbackSecret     string            `json:"fallbackSecret"`
 	ProfileEgress      string            `json:"profileEgress"`
-	Gateway            string            `json:"gateway"`
+	AllowProfileLAN    bool              `json:"allowProfileLan"`
+	Tun                vpnTunRequest     `json:"tun"`
 	SystemDNS          []string          `json:"systemDns"`
 	NetworkHandle      int64             `json:"networkHandle"`
 	Selections         map[string]string `json:"selections"`
@@ -61,6 +62,7 @@ type vpnSession struct {
 	applied           bool
 	tun, http         io.Closer
 	systemListener    *ownedListener
+	inbounds          []profileInbound
 	controller        *vpnController
 	profileEgressDone <-chan struct{}
 	profileEgress     string
@@ -168,6 +170,9 @@ func (s *vpnSession) stop() {
 			if s.tun != nil {
 				_ = s.tun.Close()
 			}
+			for _, ingress := range s.inbounds {
+				ingress.close()
+			}
 			if s.applied {
 				listener.ReCreateMixed(0, tunnel.Tunnel)
 				listener.ReCreateHTTP(0, tunnel.Tunnel)
@@ -247,7 +252,7 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	if err != nil || controller.Port() == 0 || !controller.Addr().IsLoopback() {
 		return "", errors.New("controller must be a numeric loopback address and port")
 	}
-	gateway, err := vpnGatewayOption(r.Gateway)
+	tunOptions, err := r.Tun.options()
 	if err != nil {
 		return "", err
 	}
@@ -308,7 +313,7 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 		return "", fmt.Errorf("parse config: %w", err)
 	}
 	s.cfg = cfg
-	gateway(cfg)
+	tunOptions(cfg)
 	if err = s.ctx.Err(); err != nil {
 		return "", err
 	}
@@ -346,6 +351,8 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	if err := s.controller.authenticate(s.ctx, raw.Secret); err != nil {
 		return "", fmt.Errorf("controller readiness: %w", err)
 	}
+	// Reserve all host-owned ports before any optional profile listener can bind.
+	s.startProfileInbounds(cfg, r.AllowProfileLAN)
 	s.prepareProfileEgress(r.ProfileEgress)
 	if updater.GeoAutoUpdate() {
 		s.geo.Add(1)

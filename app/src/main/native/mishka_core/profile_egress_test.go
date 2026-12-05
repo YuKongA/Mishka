@@ -55,7 +55,7 @@ func TestProfileEgressAcrossProcesses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	embedctx.Set(ctx)
-	cfg := parseRuntimeConfig(t, []byte("rules: ['IN-TYPE,INNER,DIRECT', 'MATCH,REJECT']\n"), "")
+	cfg := parseRuntimeConfig(t, []byte("proxies: [{name: local, type: direct}]\nrules: ['IN-TYPE,INNER,DIRECT', 'MATCH,REJECT']\n"), "")
 	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
 	defer s.stop()
 	if err := s.applyConfig(cfg, nil); err != nil {
@@ -94,16 +94,17 @@ func TestProfileEgressAcrossProcesses(t *testing.T) {
 }
 
 func TestProfileEgressUnavailableOnlyFailsWhenDownloadNeeded(t *testing.T) {
+	const profile = "proxies: [{name: local, type: direct}]\nrules: ['MATCH,DIRECT']\n"
 	var requests atomic.Int32
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		_, _ = io.WriteString(w, "rules: ['MATCH,DIRECT']\n")
+		_, _ = io.WriteString(w, profile)
 	}))
 	defer origin.Close()
 	ctx := context.Background()
 	endpoint := ""
 	dir := t.TempDir()
-	writeProviderFixture(t, dir, "config.yaml", "rules: ['MATCH,DIRECT']\n")
+	writeProviderFixture(t, dir, "config.yaml", profile)
 	if _, err := runFetchAndValid(ctx, 1, dir, "", false, &endpoint, "test"); err != nil {
 		t.Fatalf("local config: %v", err)
 	}
@@ -116,7 +117,8 @@ func TestProfileEgressUnavailableOnlyFailsWhenDownloadNeeded(t *testing.T) {
 	}
 	_, err := runFetchAndValid(ctx, 2, dir, origin.URL, true, &endpoint, "test")
 	assertEgressError(err)
-	writeProviderFixture(t, dir, "config.yaml", fmt.Sprintf(`rule-providers:
+	writeProviderFixture(t, dir, "config.yaml", fmt.Sprintf(`proxies: [{name: local, type: direct}]
+rule-providers:
   remote: {type: http, url: '%s', path: remote.txt, behavior: domain, format: text}
 rules: ['RULE-SET,remote,REJECT', 'MATCH,DIRECT']
 `, origin.URL))
@@ -136,6 +138,7 @@ func TestProfileEgressRoutesThroughVPNWithoutMixedPort(t *testing.T) {
 	defer cancel()
 	embedctx.Set(ctx)
 	cfg := parseRuntimeConfig(t, []byte(`mixed-port: 0
+proxies: [{name: local, type: direct}]
 hosts: {profile.test: 127.0.0.1, blocked.test: 127.0.0.1}
 rules: ['AND,((IN-TYPE,INNER),(DOMAIN,profile.test)),DIRECT', 'MATCH,REJECT']
 `), "")

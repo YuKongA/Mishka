@@ -43,8 +43,14 @@ class ProfileWorkerClient(private val context: Context) {
                 ProfileProtocol.PROGRESS -> progress.trySend(CoreFetchProgress(
                     b.getString("action").orEmpty(), listOfNotNull(b.getString("name")), b.getInt("current"), b.getInt("max")))
                 ProfileProtocol.DONE -> {
-                    terminal.complete(CoreFetchResult(b.getLong("upload"), b.getLong("download"), b.getLong("total"),
-                        b.getLong("expire"), b.getString("name").orEmpty()))
+                    terminal.complete(CoreFetchResult(
+                        upload = b.getLong("upload"),
+                        download = b.getLong("download"),
+                        total = b.getLong("total"),
+                        expire = b.getLong("expire"),
+                        fileName = b.getString("name").orEmpty(),
+                        updateIntervalMillis = b.getLong("updateIntervalMillis"),
+                    ))
                     progress.close()
                 }
                 ProfileProtocol.ERROR -> fail(MishkaCoreError(b.getString("error") ?: "Profile processing failed"))

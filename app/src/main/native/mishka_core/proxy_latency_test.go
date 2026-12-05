@@ -211,6 +211,7 @@ func TestGroupHealthCheckSharesStartupProbeAndPreservesSelection(t *testing.T) {
 	defer origin.Close()
 	embedctx.Set(ctx)
 	cfg := parseRuntimeConfig(t, []byte(fmt.Sprintf(`unified-delay: false
+proxies: [{name: local, type: direct}]
 proxy-groups:
   - {name: Auto, type: url-test, proxies: [DIRECT], url: %q, expected-status: 204, interval: 60}
 rules: ['MATCH,DIRECT']
@@ -367,7 +368,7 @@ func TestProxyDelayReportsUnexpectedStatusAndDeadlineSeparately(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	embedctx.Set(ctx)
-	cfg := parseRuntimeConfig(t, []byte("unified-delay: false\nrules: ['MATCH,DIRECT']\n"), "")
+	cfg := parseRuntimeConfig(t, []byte("proxies: [{name: local, type: direct}]\nunified-delay: false\nrules: ['MATCH,DIRECT']\n"), "")
 	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
 	defer s.stop()
 	if err := s.applyConfig(cfg, nil); err != nil {

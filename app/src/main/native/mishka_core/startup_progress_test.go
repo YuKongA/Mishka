@@ -89,7 +89,8 @@ func TestStartupProgressTracksPendingProviders(t *testing.T) {
 		}
 	}))
 	defer origin.Close()
-	data := fmt.Sprintf(`rule-providers:
+	data := fmt.Sprintf(`proxies: [{name: local, type: direct}]
+rule-providers:
   fast: {type: http, url: %q, behavior: domain, format: text}
   slow: {type: http, url: %q, behavior: domain, format: text}
 rules: ['RULE-SET,fast,REJECT', 'RULE-SET,slow,REJECT', 'MATCH,DIRECT']

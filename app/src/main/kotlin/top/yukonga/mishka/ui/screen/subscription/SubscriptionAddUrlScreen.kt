@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +27,7 @@ import top.yukonga.mishka.ui.component.blur.BlurredBar
 import top.yukonga.mishka.ui.component.blur.PageBackdropBox
 import top.yukonga.mishka.ui.component.blur.rememberBlurBackdrop
 import top.yukonga.mishka.ui.component.overScrollVertical
+import top.yukonga.mishka.ui.theme.StatusColors
 import top.yukonga.mishka.ui.util.horizontalCutoutPadding
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -42,10 +42,6 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
-private val DigitsOnlyTransformation = InputTransformation {
-    if (asCharSequence().any { !it.isDigit() }) revertAllChanges()
-}
-
 /**
  * URL 导入配置页面
  */
@@ -54,7 +50,7 @@ fun SubscriptionAddUrlScreen(
     viewModel: SubscriptionViewModel,
     initialUrl: String = "",
     initialName: String = "",
-    initialIntervalMinutes: Long = 0,
+    initialIntervalText: String = "",
     onBack: () -> Unit = {},
     onSaved: () -> Unit = {},
 ) {
@@ -64,9 +60,8 @@ fun SubscriptionAddUrlScreen(
     val urlState = rememberTextFieldState(initialText = initialUrl)
     val userAgentState = rememberTextFieldState()
     val ageSecretKeyState = rememberTextFieldState()
-    val intervalState = rememberTextFieldState(
-        initialText = if (initialIntervalMinutes > 0) initialIntervalMinutes.toString() else "",
-    )
+    val intervalState = rememberTextFieldState(initialText = initialIntervalText)
+    val isIntervalValid = parseSubscriptionInterval(intervalState.text) != null
 
     val backdrop = rememberBlurBackdrop()
     val blurActive = backdrop != null
@@ -161,21 +156,32 @@ fun SubscriptionAddUrlScreen(
                     SmallTitle(text = stringResource(R.string.subscription_auto_update))
                     TextField(
                         state = intervalState,
-                        inputTransformation = DigitsOnlyTransformation,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        label = stringResource(R.string.subscription_auto_update_placeholder),
+                        label = stringResource(R.string.subscription_auto_update_import_placeholder),
                         useLabelAsPlaceholder = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
-                            .padding(bottom = 12.dp),
+                            .padding(bottom = if (isIntervalValid) 12.dp else 6.dp),
                     )
+                    if (!isIntervalValid) {
+                        Text(
+                            text = stringResource(
+                                R.string.subscription_auto_update_invalid,
+                                MIN_SUBSCRIPTION_INTERVAL_MINUTES,
+                                MAX_SUBSCRIPTION_INTERVAL_MINUTES,
+                            ),
+                            modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                            color = StatusColors.danger,
+                            fontSize = 14.sp,
+                        )
+                    }
                 }
                 item(key = "save") {
                     TextButton(
                         text = stringResource(R.string.common_save),
-                        onClick = {
-                            val intervalMs = (intervalState.text.toString().toLongOrNull() ?: 0) * 60000
+                        onClick = save@{
+                            val intervalMs = parseSubscriptionInterval(intervalState.text) ?: return@save
                             viewModel.addSubscription(
                                 name = nameState.text.toString().trim(),
                                 url = urlState.text.toString(),
@@ -185,7 +191,7 @@ fun SubscriptionAddUrlScreen(
                                 onComplete = onSaved,
                             )
                         },
-                        enabled = urlState.text.isNotBlank() && !uiState.isLoading,
+                        enabled = urlState.text.isNotBlank() && isIntervalValid && !uiState.isLoading,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)

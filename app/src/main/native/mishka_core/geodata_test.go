@@ -33,7 +33,7 @@ func TestGeoIPValidatedSnapshotStartsOffline(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(data) }))
 	defer server.Close()
 	stage := t.TempDir()
-	profile := fmt.Sprintf("geodata-mode: true\ngeox-url: {geoip: %q}\nrules: ['GEOIP,CN,DIRECT']\n", server.URL)
+	profile := fmt.Sprintf("proxies: [{name: local, type: direct}]\ngeodata-mode: true\ngeox-url: {geoip: %q}\nrules: ['GEOIP,CN,DIRECT']\n", server.URL)
 	if err := os.WriteFile(filepath.Join(stage, "config.yaml"), []byte(profile), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func useSharedGeodata(t *testing.T) string {
 }
 
 func geoSiteProfile(url string) string {
-	return fmt.Sprintf("geox-url: {geosite: %q}\nrules: ['AND,((GEOSITE,geolocation-!cn),(DST-PORT,443),(NETWORK,UDP)),REJECT']\n", url)
+	return fmt.Sprintf("proxies: [{name: local, type: direct}]\ngeox-url: {geosite: %q}\nrules: ['AND,((GEOSITE,geolocation-!cn),(DST-PORT,443),(NETWORK,UDP)),REJECT']\n", url)
 }
 
 func validateGeoSiteProfile(t *testing.T, profile string) error {

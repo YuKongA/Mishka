@@ -229,6 +229,8 @@
     <string name="subscription_sub_url">Subscription URL</string>
     <string name="subscription_auto_update">Auto-update interval</string>
     <string name="subscription_auto_update_placeholder">minutes, 0 or empty to disable, min 15</string>
+    <string name="subscription_auto_update_import_placeholder">Minutes (min 15); 0 or blank uses the server default</string>
+    <string name="subscription_auto_update_invalid">Enter %1$d to %2$d whole minutes (up to 30 days), enter 0, or leave blank.</string>
     <string name="subscription_import_config">Import Config</string>
     <string name="subscription_updating_title">Updating subscriptions</string>
     <string name="subscription_updating_progress">%1$s (%2$d / %3$d)</string>

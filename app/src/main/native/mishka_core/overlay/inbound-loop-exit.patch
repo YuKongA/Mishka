@@ -1,0 +1,63 @@
+--- a/listener/anytls/server.go
++++ b/listener/anytls/server.go
+@@ -170 +170 @@
+-					if sl.closed {
++					if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/listener/shadowsocks/tcp.go
++++ b/listener/shadowsocks/tcp.go
+@@ -4,0 +5 @@
++	"errors"
+@@ -129 +130 @@
+-					if sl.closed {
++					if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/listener/shadowsocks/udp.go
++++ b/listener/shadowsocks/udp.go
+@@ -4,0 +5 @@
++	"errors"
+@@ -40 +41 @@
+-				if sl.closed {
++				if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/listener/sing_shadowsocks/server.go
++++ b/listener/sing_shadowsocks/server.go
+@@ -199 +199 @@
+-						if sl.closed {
++						if errors.Is(err, net.ErrClosed) || sl.closed {
+@@ -232 +232 @@
+-					if sl.closed {
++					if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/listener/sing_vless/server.go
++++ b/listener/sing_vless/server.go
+@@ -288 +288 @@
+-					if sl.closed {
++					if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/listener/sing_vmess/server.go
++++ b/listener/sing_vmess/server.go
+@@ -293 +293 @@
+-					if sl.closed {
++					if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/listener/snell/server.go
++++ b/listener/snell/server.go
+@@ -131 +131 @@
+-					if l.closed {
++					if errors.Is(err, net.ErrClosed) || l.closed {
+--- a/listener/sudoku/server.go
++++ b/listener/sudoku/server.go
+@@ -316 +316 @@
+-				if sl.closed {
++				if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/listener/trojan/server.go
++++ b/listener/trojan/server.go
+@@ -228 +228 @@
+-					if sl.closed {
++					if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/transport/mekya/server.go
++++ b/transport/mekya/server.go
+@@ -56,5 +56,3 @@
+-		err := server.Serve(ln)
+-		if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+-			_ = mkcpListener.Close()
+-			_ = packetConn.Close()
+-		}
++		_ = server.Serve(ln)
++		// 底层 TCP 由外部关闭时也要唤醒阻塞在 mKCP Accept 的调用方。
++		_ = mkcpListener.Close()

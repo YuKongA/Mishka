@@ -1,0 +1,35 @@
+--- a/listener/inbound/base.go
++++ b/listener/inbound/base.go
+@@ -12,0 +13 @@
++	"mishka_core/embedctx"
+@@ -25 +26 @@
+-		options.Listen = "0.0.0.0"
++		options.Listen = "127.0.0.1"
+@@ -34,0 +36 @@
++	options.vpnBind = embedctx.NewInboundBind(options.ListenConfig())
+@@ -88,0 +91,5 @@
++
++func (b *Base) VPNBind() *embedctx.InboundBind {
++	return b.config.vpnBind
++}
++
+@@ -103,0 +111 @@
++	vpnBind            *embedctx.InboundBind `inbound:"-"`
+@@ -122,0 +131,3 @@
++	if o.vpnBind != nil {
++		return o.vpnBind
++	}
+--- a/listener/tunnel/tcp.go
++++ b/listener/tunnel/tcp.go
+@@ -4,0 +5 @@
++	"errors"
+@@ -67 +68 @@
+-				if rl.closed {
++				if errors.Is(err, net.ErrClosed) || rl.closed {
+--- a/listener/tunnel/udp.go
++++ b/listener/tunnel/udp.go
+@@ -4,0 +5 @@
++	"errors"
+@@ -66 +67 @@
+-				if sl.closed {
++				if errors.Is(err, net.ErrClosed) || sl.closed {

@@ -32,10 +32,7 @@ class ExternalImportActivity : Activity() {
                 action = ACTION_IMPORT_SUBSCRIPTION
                 putExtra(EXTRA_IMPORT_URL, url)
                 putExtra(EXTRA_IMPORT_NAME, uri.getQueryParameter(QUERY_NAME)?.trim().orEmpty())
-                putExtra(
-                    EXTRA_IMPORT_INTERVAL_MINUTES,
-                    uri.getQueryParameter(QUERY_UPDATE_INTERVAL)?.toLongOrNull()?.coerceAtLeast(0) ?: 0L,
-                )
+                putExtra(EXTRA_IMPORT_INTERVAL_TEXT, uri.getQueryParameter(QUERY_UPDATE_INTERVAL))
                 putExtra(EXTRA_IMPORT_NONCE, UUID.randomUUID().toString())
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -51,7 +48,7 @@ class ExternalImportActivity : Activity() {
         const val ACTION_IMPORT_SUBSCRIPTION = "top.yukonga.mishka.action.IMPORT_SUBSCRIPTION"
         const val EXTRA_IMPORT_URL = "import_url"
         const val EXTRA_IMPORT_NAME = "import_name"
-        const val EXTRA_IMPORT_INTERVAL_MINUTES = "import_interval_minutes"
+        const val EXTRA_IMPORT_INTERVAL_TEXT = "import_interval_text"
         const val EXTRA_IMPORT_NONCE = "import_nonce"
 
         private const val QUERY_URL = "url"
@@ -64,5 +61,5 @@ class ExternalImportActivity : Activity() {
 data class DeepLinkImportRequest(
     val url: String,
     val name: String,
-    val intervalMinutes: Long,
+    val intervalText: String,
 )

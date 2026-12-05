@@ -57,11 +57,12 @@ type FetchProgress struct {
 }
 
 type FetchResult struct {
-	Upload   int64  `json:"upload"`
-	Download int64  `json:"download"`
-	Total    int64  `json:"total"`
-	Expire   int64  `json:"expire"`
-	FileName string `json:"fileName"`
+	Upload               int64  `json:"upload"`
+	Download             int64  `json:"download"`
+	Total                int64  `json:"total"`
+	Expire               int64  `json:"expire"`
+	FileName             string `json:"fileName"`
+	UpdateIntervalMillis int64  `json:"updateIntervalMillis"`
 }
 
 var preparedFetches sync.Map // int32 -> context.Context, consumed even for cancellation before fetch
@@ -287,6 +288,12 @@ func fetchURL(ctx context.Context, u *url.URL, dest string, result *FetchResult,
 
 	parseUserinfo(resp.Header.Get("subscription-userinfo"), result)
 	result.FileName = dispositionFileName(resp.Header.Get("Content-Disposition"))
+	const millisPerHour = int64(time.Hour / time.Millisecond)
+	const maxUpdateIntervalHours = 30 * 24
+	hours, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Profile-Update-Interval")), 10, 64)
+	if err == nil && hours > 0 && hours <= maxUpdateIntervalHours {
+		result.UpdateIntervalMillis = hours * millisPerHour
+	}
 
 	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 		return err

@@ -101,6 +101,7 @@ class ProfileProcessingService : Service() {
                 putLong("total", result.total)
                 putLong("expire", result.expire)
                 putString("name", result.fileName.take(ProfileProtocol.TEXT_LIMIT))
+                putLong("updateIntervalMillis", result.updateIntervalMillis)
             }))
         }
         requests[id] = job

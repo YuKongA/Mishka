@@ -12,10 +12,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dlclark/regexp2"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/age"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
+	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/log"
 )
 
 const providerSourcesFile = ".provider-sources.json"
@@ -149,13 +152,24 @@ func compileRaw(data []byte, override json.RawMessage, dir string) (*config.RawC
 	if err != nil {
 		return nil, err
 	}
+	// 控制 API 由宿主提供，订阅不能决定监听地址。
+	r.ExternalController, r.ExternalControllerTLS = "", ""
 	if len(override) != 0 {
-		object := bytes.TrimSpace(override)
-		if len(object) == 0 || object[0] != '{' {
-			return nil, errors.New("override must be a JSON object")
+		if err := json.NewDecoder(bytes.NewReader(override)).Decode(r); err != nil {
+			log.Warnln("Apply persist override: %s", err.Error())
 		}
-		if err := json.Unmarshal(override, r); err != nil {
-			return nil, fmt.Errorf("decode user override: %w", err)
+	}
+	if len(r.Proxy) == 0 && len(r.ProxyProvider) == 0 {
+		return nil, errors.New("profile does not contain `proxies` or `proxy-providers`")
+	}
+	if pattern := r.ClashForAndroid.UiSubtitlePattern; pattern != "" {
+		if _, err := regexp2.Compile(pattern, 0); err != nil {
+			return nil, fmt.Errorf("compile ui-subtitle-pattern: %w", err)
+		}
+	}
+	for i, forward := range r.Tunnels {
+		if err := LC.ValidateTunnelNetwork(forward.Network); err != nil {
+			return nil, fmt.Errorf("tunnels[%d]: %w", i, err)
 		}
 	}
 	for _, providers := range []map[string]map[string]any{r.ProxyProvider, r.RuleProvider} {
@@ -204,30 +218,28 @@ func compileRaw(data []byte, override json.RawMessage, dir string) (*config.RawC
 		r.DNS.FakeIPFilter = []string{"+.stun.*.*", "+.stun.*.*.*", "+.stun.*.*.*.*", "+.stun.*.*.*.*.*", "lens.l.google.com", "*.n.n.srv.nintendo.net", "+.stun.playstation.net", "xbox.*.*.microsoft.com", "*.*.xboxlive.com", "*.msftncsi.com", "*.msftconnecttest.com", "*.mcdn.bilivideo.cn", "WORKGROUP"}
 		r.ClashForAndroid.AppendSystemDNS = true
 	}
-	if r.ClashForAndroid.AppendSystemDNS && !slices.Contains(r.DNS.NameServer, "system") && !slices.Contains(r.DNS.NameServer, "system://") {
+	if r.ClashForAndroid.AppendSystemDNS {
 		r.DNS.NameServer = append(r.DNS.NameServer, "system://")
 	}
-	// The executor cannot be allowed to instantiate an alternative TUN or
-	// change system routing. Only the platform supplies the actual descriptor.
-	r.Tun = config.RawTun{Device: r.Tun.Device, Stack: r.Tun.Stack, MTU: r.Tun.MTU, DNSHijack: r.Tun.DNSHijack, Inet6Address: r.Tun.Inet6Address}
+	// 订阅 TUN 只参与 YAML 解码；实际接口参数由 VPN 会话提供。
+	r.Tun = config.RawTun{Stack: C.TunMips}
 	r.RedirPort, r.TProxyPort, r.RoutingMark, r.ExternalControllerRoutingMark, r.DNS.ListenRoutingMark = 0, 0, 0, 0, 0
 	r.Interface, r.DNS.Listen, r.ShadowSocksConfig, r.VmessConfig = "", "", "", ""
-	if len(r.Listeners)+len(r.Tunnels) != 0 {
-		entries := make([]string, 0, len(r.Listeners)+len(r.Tunnels))
-		for i, listener := range r.Listeners {
-			entry := fmt.Sprintf("listeners[%d]", i)
-			if name, ok := listener["name"].(string); ok && name != "" {
-				entry += fmt.Sprintf(" (%q)", name)
+	r.Listeners = slices.DeleteFunc(r.Listeners, func(listener map[string]any) bool {
+		switch listener["type"] {
+		case "tun", "tproxy", "redir":
+			return true
+		}
+		// Android 不允许订阅在监听 socket 上设置路由标记。
+		for key := range listener {
+			if strings.EqualFold(key, "routing-mark") || strings.EqualFold(key, "routing_mark") {
+				delete(listener, key)
 			}
-			entries = append(entries, entry)
 		}
-		for i, tunnel := range r.Tunnels {
-			entries = append(entries, fmt.Sprintf("tunnels[%d] (%s -> %s)", i, tunnel.Address, tunnel.Target))
-		}
-		return nil, fmt.Errorf("Android VPN does not support custom listeners or tunnels; remove %s", strings.Join(entries, ", "))
-	}
+		return false
+	})
 	r.IPTables.Enable, r.NTP.WriteToSystem, r.TuicServer.Enable = false, false, false
-	r.ExternalControllerTLS, r.ExternalControllerUnix, r.ExternalControllerPipe = "", "", ""
+	r.ExternalController, r.ExternalControllerTLS, r.ExternalControllerUnix, r.ExternalControllerPipe = "", "", "", ""
 	r.ExternalDohServer, r.ExternalUI, r.ExternalUIURL, r.ExternalUIName = "", "", "", ""
 	r.Profile.StoreSelected, r.Profile.StoreFakeIP = false, true
 	if err := selectGeoSources(dir, r.GeoXUrl); err != nil {

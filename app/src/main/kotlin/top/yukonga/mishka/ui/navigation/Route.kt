@@ -22,7 +22,9 @@ sealed interface Route : NavKey {
     data class SubscriptionAddUrl(
         val initialUrl: String = "",
         val initialName: String = "",
+        // 已保存的导航栈可能只有数字字段，不能直接更改它的序列化类型。
         val initialIntervalMinutes: Long = 0,
+        val initialIntervalText: String? = null,
     ) : Route
 
     @Serializable

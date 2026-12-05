@@ -16,10 +16,19 @@ object ConfigGenerator {
         val externalController: String,
         val fallbackSecret: String,
         val profileEgress: String,
-        val gateway: String,
+        val allowProfileLan: Boolean,
+        val tun: TunConfig,
         val networkHandle: Long,
         val systemDns: List<String>,
         val selections: Map<String, String>,
+    )
+
+    @Serializable
+    internal data class TunConfig(
+        val gateway: String,
+        val stack: String,
+        val dnsHijack: List<String>,
+        val mtu: Int,
     )
 
     @Serializable

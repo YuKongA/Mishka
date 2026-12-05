@@ -1,0 +1,131 @@
+--- a/constant/adapters.go
++++ b/constant/adapters.go
+@@ -305,11 +305,17 @@
+ }
+ 
+ func NewPacketAdapter(packet UDPPacket, metadata *Metadata) PacketAdapter {
++	var key string
++	if keyed, ok := packet.(interface{ NATKey() string }); ok {
++		key = keyed.NATKey()
++	} else {
++		key = packet.LocalAddr().String()
++	}
+ 	return &packetAdapter{
+ 		packet,
+ 		metadata,
+-		packet.LocalAddr().String(),
++		key,
+ 	}
+ }
+ 
+ type WriteBack interface {
+--- a/listener/config/tunnel.go
++++ b/listener/config/tunnel.go
+@@ -17,6 +17,18 @@
+ 
+ type Tunnel tunnel
+ 
++// ValidateTunnelNetwork 保证监听器不会把未知传输协议当成 UDP。
++func ValidateTunnelNetwork(networks []string) error {
++	for _, network := range networks {
++		switch network {
++		case "tcp", "udp":
++		default:
++			return fmt.Errorf("invalid tunnel network %q", network)
++		}
++	}
++	return nil
++}
++
+ // UnmarshalYAML implements yaml.Unmarshaler
+ func (t *Tunnel) UnmarshalYAML(unmarshal func(any) error) error {
+ 	var tp string
+@@ -25,6 +37,9 @@
+ 		if err := unmarshal(&inner); err != nil {
+ 			return err
+ 		}
++		if err := ValidateTunnelNetwork(inner.Network); err != nil {
++			return err
++		}
+ 
+ 		*t = Tunnel(inner)
+ 		return nil
+@@ -39,13 +54,8 @@
+ 	}
+ 	network := strings.Split(parts[0], "/")
+ 
+-	// validate network
+-	for _, n := range network {
+-		switch n {
+-		case "tcp", "udp":
+-		default:
+-			return fmt.Errorf("invalid tunnel network %s", n)
+-		}
++	if err := ValidateTunnelNetwork(network); err != nil {
++		return err
+ 	}
+ 
+ 	// validate address and target
+--- a/listener/inbound/tunnel.go
++++ b/listener/inbound/tunnel.go
+@@ -6,6 +6,7 @@
+ 	"strings"
+ 
+ 	C "github.com/metacubex/mihomo/constant"
++	LC "github.com/metacubex/mihomo/listener/config"
+ 	LT "github.com/metacubex/mihomo/listener/tunnel"
+ 	"github.com/metacubex/mihomo/log"
+ )
+@@ -28,6 +29,9 @@
+ }
+ 
+ func NewTunnel(options *TunnelOption) (*Tunnel, error) {
++	if err := LC.ValidateTunnelNetwork(options.Network); err != nil {
++		return nil, err
++	}
+ 	base, err := NewBase(&options.BaseOption)
+ 	if err != nil {
+ 		return nil, err
+@@ -85,18 +89,17 @@
+ 			case "tcp":
+ 				ttl, err := LT.New(addr, t.config.Target, t.config.SpecialProxy, lc, tunnel, t.Additions()...)
+ 				if err != nil {
++					_ = t.Close()
+ 					return err
+ 				}
+ 				t.ttl = append(t.ttl, ttl)
+ 			case "udp":
+ 				tul, err := LT.NewUDP(addr, t.config.Target, t.config.SpecialProxy, lc, tunnel, t.Additions()...)
+ 				if err != nil {
++					_ = t.Close()
+ 					return err
+ 				}
+ 				t.tul = append(t.tul, tul)
+-			default:
+-				log.Warnln("unknown network type: %s, passed", network)
+-				continue
+ 			}
+ 		}
+ 	}
+--- a/listener/tunnel/packet.go
++++ b/listener/tunnel/packet.go
+@@ -1,6 +1,7 @@
+ package tunnel
+ 
+ import (
++	"fmt"
+ 	"net"
+ 
+ 	"github.com/metacubex/mihomo/common/pool"
+@@ -26,6 +27,11 @@
+ 	return c.rAddr
+ }
+ 
++// 即使监听地址相同，重绑后的 socket 也不能复用旧的 NAT 会话。
++func (c *packet) NATKey() string {
++	return fmt.Sprintf("tunnel:%p:%s", c.pc, c.rAddr)
++}
++
+ func (c *packet) Drop() {
+ 	_ = pool.Put(c.payload)
+ 	c.payload = nil

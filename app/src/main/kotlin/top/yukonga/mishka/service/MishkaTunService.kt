@@ -248,18 +248,19 @@ class MishkaTunService : VpnService() {
         val request = ConfigGenerator.SessionConfig(
             workDir = lease.workDir.canonicalPath,
             override = RuntimeOverrideBuilder.build(
-                userOverride, ipv6,
-                hijack = storage.getString(StorageKeys.VPN_DNS_HIJACKING, "true") == "true",
+                userOverride,
                 runtimeMode = storage.getString(StorageKeys.WIFI_POLICY_RUNTIME_MODE, ""),
             ),
             ageSecretKey = ageSecretKey,
             externalController = controllerAddress,
             fallbackSecret = UUID.randomUUID().toString(),
             profileEgress = "@mishka-profile-${UUID.randomUUID()}",
-            gateway = buildString {
-                append("${RuntimeOverrideBuilder.VPN_GATEWAY}/${RuntimeOverrideBuilder.VPN_PREFIX}")
-                if (ipv6) append(",${RuntimeOverrideBuilder.VPN_GATEWAY6}/${RuntimeOverrideBuilder.VPN_PREFIX6}")
-            },
+            allowProfileLan = userOverride.allowLan == true,
+            tun = RuntimeOverrideBuilder.tunConfig(
+                userOverride.tun?.stack,
+                ipv6,
+                hijack = storage.getString(StorageKeys.VPN_DNS_HIJACKING, "true") == "true",
+            ),
             networkHandle = network.handle,
             systemDns = network.servers,
             selections = selections,

@@ -1,8 +1,7 @@
 package top.yukonga.mishka.service
 
 import top.yukonga.mishka.domain.model.ConfigurationOverride
-import top.yukonga.mishka.domain.model.ProfileOverride
-import top.yukonga.mishka.domain.model.TunOverride
+import top.yukonga.mishka.domain.model.resolveSecretOrNull
 
 object RuntimeOverrideBuilder {
 
@@ -16,28 +15,28 @@ object RuntimeOverrideBuilder {
 
     internal fun build(
         userOverride: ConfigurationOverride,
-        ipv6: Boolean,
-        hijack: Boolean,
         runtimeMode: String,
     ): ConfigurationOverride {
         val wifiRuntimeMode = runtimeMode
             .takeIf { it == "rule" || it == "global" || it == "direct" }
         return userOverride.copy(
             externalController = null,
-            secret = userOverride.secret?.trim()?.takeIf(String::isNotEmpty),
+            secret = userOverride.resolveSecretOrNull(),
             mode = wifiRuntimeMode ?: userOverride.mode,
-            tun = TunOverride(
-                stack = userOverride.tun?.stack,
-                autoRoute = false,
-                autoDetectInterface = false,
-                inet6Address = if (ipv6) listOf("$VPN_GATEWAY6/$VPN_PREFIX6") else emptyList(),
-                dnsHijack = buildList {
-                    add(if (hijack) "0.0.0.0:53" else "$VPN_DNS:53")
-                    if (ipv6) add(if (hijack) "[::]:53" else "[$VPN_DNS6]:53")
-                },
-                mtu = VPN_TUN_MTU,
-            ),
-            profile = ProfileOverride(storeSelected = false, storeFakeIp = true),
         )
     }
+
+    internal fun tunConfig(stack: String?, ipv6: Boolean, hijack: Boolean): ConfigGenerator.TunConfig =
+        ConfigGenerator.TunConfig(
+            gateway = buildString {
+                append("$VPN_GATEWAY/$VPN_PREFIX")
+                if (ipv6) append(",$VPN_GATEWAY6/$VPN_PREFIX6")
+            },
+            stack = stack ?: "mips",
+            dnsHijack = buildList {
+                add(if (hijack) "0.0.0.0:53" else "$VPN_DNS:53")
+                if (ipv6 && !hijack) add("[$VPN_DNS6]:53")
+            },
+            mtu = VPN_TUN_MTU,
+        )
 }

@@ -29,7 +29,7 @@ func TestVPNGatewayIndependentOfFakeIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, fakeRange := range []string{"28.0.0.1/8", "198.18.0.1/16"} {
-		cfg := parseRuntimeConfig(t, []byte("dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: "+fakeRange+"\n"), `{"tun":{"enable":true,"file-descriptor":42}}`)
+		cfg := parseRuntimeConfig(t, []byte("proxies: [{name: local, type: direct}]\ndns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: "+fakeRange+"\n"), `{"tun":{"enable":true,"file-descriptor":42}}`)
 		option(cfg)
 		if got := cfg.General.Tun.Inet4Address; len(got) != 1 || got[0].String() != "172.19.0.1/30" {
 			t.Fatalf("fake-ip=%s: IPv4 gateway = %v", fakeRange, got)
@@ -45,7 +45,7 @@ func TestVPNGatewayIndependentOfFakeIP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := parseRuntimeConfig(t, []byte("rules: []\n"), `{"tun":{"file-descriptor":42}}`)
+	cfg := parseRuntimeConfig(t, []byte("proxies: [{name: local, type: direct}]\nrules: []\n"), `{"tun":{"file-descriptor":42}}`)
 	option(cfg)
 	if len(cfg.General.Tun.Inet6Address) != 0 {
 		t.Fatal("IPv4-only Builder retained subscription IPv6 gateway")

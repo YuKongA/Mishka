@@ -14,7 +14,34 @@ import (
 	authStore "github.com/metacubex/mihomo/listener/auth"
 	LC "github.com/metacubex/mihomo/listener/config"
 	mihomoHTTP "github.com/metacubex/mihomo/listener/http"
+	"github.com/metacubex/mihomo/listener/sing_tun"
 )
+
+type vpnTunRequest struct {
+	Gateway   string   `json:"gateway"`
+	Stack     string   `json:"stack"`
+	DNSHijack []string `json:"dnsHijack"`
+	MTU       uint32   `json:"mtu"`
+}
+
+func (r vpnTunRequest) options() (func(*config.Config), error) {
+	gateway, err := vpnGatewayOption(r.Gateway)
+	if err != nil {
+		return nil, err
+	}
+	stack, ok := C.StackTypeMapping[strings.ToLower(r.Stack)]
+	if !ok {
+		stack = C.TunSystem
+	}
+	return func(cfg *config.Config) {
+		gateway(cfg)
+		tun := &cfg.General.Tun
+		tun.Device = sing_tun.InterfaceName
+		tun.Stack = stack
+		tun.DNSHijack = r.DNSHijack
+		tun.MTU = r.MTU
+	}, nil
+}
 
 func vpnGatewayOption(value string) (func(*config.Config), error) {
 	var inet4, inet6 []netip.Prefix

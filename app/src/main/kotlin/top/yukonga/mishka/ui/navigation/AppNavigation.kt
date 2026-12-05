@@ -255,7 +255,7 @@ fun AppNavigation(
                 Route.SubscriptionAddUrl(
                     initialUrl = deepLinkImport.url,
                     initialName = deepLinkImport.name,
-                    initialIntervalMinutes = deepLinkImport.intervalMinutes,
+                    initialIntervalText = deepLinkImport.intervalText,
                 )
             )
             onDeepLinkImportConsumed()
@@ -564,7 +564,8 @@ fun AppNavigation(
                                         viewModel = it,
                                         initialUrl = route.initialUrl,
                                         initialName = route.initialName,
-                                        initialIntervalMinutes = route.initialIntervalMinutes,
+                                        initialIntervalText = route.initialIntervalText
+                                            ?: route.initialIntervalMinutes.takeUnless { it == 0L }?.toString().orEmpty(),
                                         onBack = { navigator.pop() },
                                         onSaved = { navigator.popUntil { key -> key is Route.Main } },
                                     )

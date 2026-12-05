@@ -312,7 +312,7 @@ class MainActivity : ComponentActivity() {
         pendingDeepLinkImport.value = DeepLinkImportRequest(
             url = url,
             name = intent.getStringExtra(ExternalImportActivity.EXTRA_IMPORT_NAME).orEmpty(),
-            intervalMinutes = intent.getLongExtra(ExternalImportActivity.EXTRA_IMPORT_INTERVAL_MINUTES, 0L),
+            intervalText = intent.getStringExtra(ExternalImportActivity.EXTRA_IMPORT_INTERVAL_TEXT).orEmpty(),
         )
     }
 

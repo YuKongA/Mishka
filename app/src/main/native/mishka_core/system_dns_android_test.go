@@ -204,6 +204,7 @@ func TestNetworkUpdateWhileProviderInitializes(t *testing.T) {
 	C.SetHomeDir(dir)
 	defer C.SetHomeDir(home)
 	raw, err := compileRaw([]byte(`
+proxies: [{name: local, type: direct}]
 dns:
   enable: true
   nameserver: ['system://']

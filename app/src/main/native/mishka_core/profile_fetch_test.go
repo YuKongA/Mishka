@@ -55,13 +55,51 @@ func TestProfileFetchCancellationStopsDownloadBeforeReturn(t *testing.T) {
 	}
 }
 
+func TestProfileFetchUpdateIntervalHeader(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		header string
+		want   int64
+	}{
+		{name: "hours", header: " 6\t", want: 21_600_000},
+		{name: "missing"},
+		{name: "zero", header: "0"},
+		{name: "negative", header: "-1"},
+		{name: "fractional", header: "1.5"},
+		{name: "duration", header: "6h"},
+		{name: "one week", header: "168", want: 604_800_000},
+		{name: "thirty days", header: "720", want: 2_592_000_000},
+		{name: "over thirty days", header: "721"},
+		{name: "oversized but representable", header: "2562047788015"},
+		{name: "integer overflow", header: "9223372036854775808"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.header != "" {
+					w.Header().Set("Profile-Update-Interval", tt.header)
+				}
+				_, _ = w.Write([]byte("proxies: [{name: test-direct, type: direct}]\nrules: ['MATCH,test-direct']\n"))
+			}))
+			defer server.Close()
+
+			result, err := runFetchAndValid(context.Background(), 3, t.TempDir(), server.URL, true, nil, "test-agent")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.UpdateIntervalMillis != tt.want {
+				t.Fatalf("interval = %d ms, want %d ms", result.UpdateIntervalMillis, tt.want)
+			}
+		})
+	}
+}
+
 func TestEncryptedProfileValidationKeepsCiphertextAndRestoresHome(t *testing.T) {
 	home := C.Path.HomeDir()
 	secret, public, err := age.GenX25519KeyPair()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cipher, err := age.EncryptBytes([]byte("rules: ['MATCH,DIRECT']\n"), public)
+	cipher, err := age.EncryptBytes([]byte("proxies: [{name: test-direct, type: direct}]\nrules: ['MATCH,DIRECT']\n"), public)
 	if err != nil {
 		t.Fatal(err)
 	}

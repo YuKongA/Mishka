@@ -44,7 +44,7 @@
  			conn, err := hl.listener.Accept()
  			if err != nil {
 -				if hl.closed {
-+				if hl.closed.Load() {
++				if errors.Is(err, net.ErrClosed) || hl.closed.Load() {
  					break
  				}
  				continue
@@ -123,7 +123,7 @@
  			c, err := ml.listener.Accept()
  			if err != nil {
 -				if ml.closed {
-+				if ml.closed.Load() {
++				if errors.Is(err, net.ErrClosed) || ml.closed.Load() {
  					break
  				}
  				continue
@@ -371,7 +371,7 @@
  			c, err := l.Accept()
  			if err != nil {
 -				if sl.closed {
-+				if sl.closed.Load() {
++				if errors.Is(err, net.ErrClosed) || sl.closed.Load() {
  					break
  				}
  				continue
@@ -396,17 +396,18 @@
  
 --- a/listener/socks/udp.go
 +++ b/listener/socks/udp.go
-@@ -2,7 +2,9 @@
+@@ -2,7 +2,10 @@
  
  import (
  	"context"
++	"errors"
 +	"mishka_core/embedctx"
  	"net"
 +	"sync/atomic"
  
  	"github.com/metacubex/mihomo/adapter/inbound"
  	N "github.com/metacubex/mihomo/common/net"
-@@ -16,7 +18,7 @@
+@@ -16,7 +19,7 @@
  type UDPListener struct {
  	packetConn net.PacketConn
  	addr       string
@@ -415,7 +416,7 @@
  }
  
  // RawAddress implements C.Listener
-@@ -31,7 +33,7 @@
+@@ -31,7 +34,7 @@
  
  // Close implements C.Listener
  func (l *UDPListener) Close() error {
@@ -424,7 +425,7 @@
  	return l.packetConn.Close()
  }
  
-@@ -60,14 +62,20 @@
+@@ -60,14 +63,20 @@
  		addr:       config.Listen,
  	}
  	conn := N.NewEnhancePacketConn(l)
@@ -442,7 +443,7 @@
  					put()
  				}
 -				if sl.closed {
-+				if sl.closed.Load() {
++				if errors.Is(err, net.ErrClosed) || sl.closed.Load() {
  					break
  				}
  				continue

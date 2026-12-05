@@ -132,7 +132,11 @@ func TestProviderRequiredContentsAndFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeProviderFixture(t, dir, "config.yaml", fmt.Sprintf("%s-providers:\n  required-by-name: {type: file, path: resource%s}\n", tc.section, tc.options))
+			profile := fmt.Sprintf("%s-providers:\n  required-by-name: {type: file, path: resource%s}\n", tc.section, tc.options)
+			if tc.section == "rule" {
+				profile = "proxies: [{name: local, type: direct}]\n" + profile
+			}
+			writeProviderFixture(t, dir, "config.yaml", profile)
 			if tc.body != "" {
 				writeProviderFixture(t, dir, "resource", tc.body)
 			}
@@ -175,7 +179,7 @@ func TestProviderUnavailableRemoteRuleSetLoadsAtRuntime(t *testing.T) {
 			if failure == "oversize" {
 				options = ", size-limit: 1"
 			}
-			profile := fmt.Sprintf("rule-providers:\n  remote: {type: http, url: '%s', path: remote.mrs, behavior: domain, format: mrs%s}\nrules: ['RULE-SET,remote,REJECT', 'MATCH,DIRECT']\n", server.URL, options)
+			profile := fmt.Sprintf("proxies: [{name: local, type: direct}]\nrule-providers:\n  remote: {type: http, url: '%s', path: remote.mrs, behavior: domain, format: mrs%s}\nrules: ['RULE-SET,remote,REJECT', 'MATCH,DIRECT']\n", server.URL, options)
 			writeProviderFixture(t, dir, "config.yaml", profile)
 			_, err := runFetchAndValid(context.Background(), 52, dir, "", false, nil, "")
 			if failure == "invalid-mrs" || failure == "empty" || failure == "oversize" {
@@ -227,7 +231,8 @@ func TestProviderMissingRulesBlockVPNStartup(t *testing.T) {
 			if withFallback {
 				fallback = ", payload: [+.example.org]"
 			}
-			data := fmt.Sprintf(`rule-providers:
+			data := fmt.Sprintf(`proxies: [{name: local, type: direct}]
+rule-providers:
   required: {type: http, url: %q, behavior: domain, format: text%s}
 rules: ['RULE-SET,required,REJECT', 'MATCH,DIRECT']
 `, origin.URL, fallback)
@@ -333,7 +338,7 @@ func TestProviderRuleRefreshPreservesMRS(t *testing.T) {
 	s := httptest.NewServer(mux)
 	defer s.Close()
 	mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "rule-providers:\n  network: {type: http, url: '%s/content', path: rules.mrs, behavior: ipcidr, format: mrs}\n", s.URL)
+		fmt.Fprintf(w, "proxies: [{name: local, type: direct}]\nrule-providers:\n  network: {type: http, url: '%s/content', path: rules.mrs, behavior: ipcidr, format: mrs}\n", s.URL)
 	})
 	mux.HandleFunc("/content", func(w http.ResponseWriter, r *http.Request) {
 		if attempts.Add(1) == 1 {

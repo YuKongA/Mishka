@@ -82,9 +82,11 @@ class ProfileUpdateScheduler(
             val lastModified = if (configFile.exists()) configFile.lastModified() else -1L
             if (lastModified < 0) return
 
-            val delay = (imported.interval - (current - lastModified)).coerceAtLeast(0)
+            val deadline = lastModified + imported.interval.coerceAtMost(Long.MAX_VALUE - lastModified)
+            val triggerAt = deadline.coerceAtLeast(current)
+            val delay = triggerAt - current
             Log.i(TAG, "Schedule ${imported.uuid} (${imported.name}) in ${delay / 1000}s")
-            scheduleAlarm(alarmManager, current + delay, intent)
+            scheduleAlarm(alarmManager, triggerAt, intent)
         }
 
         fun cancelNext(context: Context, uuid: String) {

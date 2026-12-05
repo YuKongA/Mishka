@@ -227,6 +227,8 @@
     <string name="subscription_sub_url">订阅 URL</string>
     <string name="subscription_auto_update">自动更新间隔</string>
     <string name="subscription_auto_update_placeholder">分钟，0 或留空为禁用，最小 15</string>
+    <string name="subscription_auto_update_import_placeholder">分钟（最小 15），0 或留空则采用服务端默认值</string>
+    <string name="subscription_auto_update_invalid">请输入 %1$d 至 %2$d 分钟（最多 30 天）的整数、输入 0，或留空。</string>
     <string name="subscription_import_config">导入配置</string>
     <string name="subscription_updating_title">正在更新订阅</string>
     <string name="subscription_updating_progress">%1$s (%2$d / %3$d)</string>

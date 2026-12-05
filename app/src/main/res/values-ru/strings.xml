@@ -228,6 +228,8 @@
     <string name="subscription_sub_url">URL подписки</string>
     <string name="subscription_auto_update">Интервал автообновления</string>
     <string name="subscription_auto_update_placeholder">минуты, 0 или пусто — отключить, мин. 15</string>
+    <string name="subscription_auto_update_import_placeholder">Минуты (мин. 15); 0 или пусто — настройка сервера</string>
+    <string name="subscription_auto_update_invalid">Введите целое число от %1$d до %2$d минут (до 30 дней), введите 0 или оставьте поле пустым.</string>
     <string name="subscription_import_config">Импортировать конфигурацию</string>
     <string name="subscription_updating_title">Обновление подписок</string>
     <string name="subscription_updating_progress">%1$s (%2$d / %3$d)</string>

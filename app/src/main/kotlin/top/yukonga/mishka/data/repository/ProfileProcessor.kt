@@ -146,7 +146,8 @@ class ProfileProcessor(
                             }
                             ProfileFileOps.commit(context, uuid, stage, consumePending = true) {
                                 repo.commitPending(uuid, result.upload, result.download, result.total, result.expire,
-                                    autoProfileName(snapshot, result.fileName))
+                                    fallbackName = autoProfileName(snapshot, result.fileName),
+                                    fallbackIntervalMillis = result.updateIntervalMillis)
                             }
                         }
                     }

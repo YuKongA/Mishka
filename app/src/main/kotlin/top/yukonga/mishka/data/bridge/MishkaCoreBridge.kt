@@ -35,6 +35,7 @@ data class CoreFetchResult(
     val total: Long = 0,
     val expire: Long = 0,
     val fileName: String = "",
+    val updateIntervalMillis: Long = 0,
 )
 
 class MishkaCoreError(message: String) : RuntimeException(message)
