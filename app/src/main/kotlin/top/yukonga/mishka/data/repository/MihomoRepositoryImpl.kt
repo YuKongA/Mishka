@@ -1,6 +1,5 @@
 package top.yukonga.mishka.data.repository
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import top.yukonga.mishka.data.api.MihomoApiClient
@@ -10,7 +9,6 @@ import top.yukonga.mishka.domain.model.DelayResult
 import top.yukonga.mishka.domain.model.DnsQueryResponse
 import top.yukonga.mishka.domain.model.GroupsResponse
 import top.yukonga.mishka.domain.model.LogMessage
-import top.yukonga.mishka.domain.model.MemoryData
 import top.yukonga.mishka.domain.model.MihomoConfig
 import top.yukonga.mishka.domain.model.MihomoVersion
 import top.yukonga.mishka.domain.model.ProvidersResponse
@@ -32,7 +30,6 @@ class MihomoRepositoryImpl(
 
     override fun trafficFlow(): Flow<TrafficData> = webSocket.trafficFlow()
     override fun logsFlow(level: String): Flow<LogMessage> = webSocket.logsFlow(level)
-    override fun memoryFlow(): Flow<MemoryData> = webSocket.memoryFlow()
 
     // === REST API ===
 
@@ -76,10 +73,6 @@ class MihomoRepositoryImpl(
 
     override suspend fun updateRuleProvider(name: String): Result<Unit> = runCatching { apiClient.updateRuleProvider(name) }
     override suspend fun queryDns(name: String, type: String): Result<DnsQueryResponse> = runCatching { apiClient.queryDns(name, type) }
-    override suspend fun updateSystemDns(servers: List<String>): Result<Unit> =
-        runCatching { apiClient.updateSystemDns(servers) }
-            .onFailure { if (it is CancellationException) throw it }
-
     override suspend fun flushFakeIp(): Result<Unit> = runCatching { apiClient.flushFakeIp() }
     override suspend fun flushDnsCache(): Result<Unit> = runCatching { apiClient.flushDnsCache() }
 

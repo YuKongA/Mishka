@@ -9,13 +9,14 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/metacubex/http"
-	"github.com/metacubex/http/httptest"
+	"mishka_core/embedctx"
 	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/dns"
 	D "github.com/miekg/dns"
 )
@@ -76,6 +77,9 @@ func startLocalSystemDNSServer(t *testing.T, answer string) string {
 }
 
 func TestAndroidSystemDNSLifecycle(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	embedctx.Set(ctx)
+	defer func() { cancel(); embedctx.Drain() }()
 	first := startLocalSystemDNSServer(t, "192.0.2.10")
 	second := startLocalSystemDNSServer(t, "192.0.2.20")
 
@@ -85,6 +89,7 @@ func TestAndroidSystemDNSLifecycle(t *testing.T) {
 	previousSystem := resolver.SystemResolver
 	systemDNSState.Lock()
 	previousServers := slices.Clone(systemDNSState.servers)
+	previousHandle := systemDNSState.networkHandle
 	previousInitialized := systemDNSState.initialized
 	systemDNSState.Unlock()
 	t.Cleanup(func() {
@@ -92,6 +97,7 @@ func TestAndroidSystemDNSLifecycle(t *testing.T) {
 		dns.UpdateSystemDNS(previousServers)
 		dns.FlushCacheWithDefaultResolver()
 		systemDNSState.servers = previousServers
+		systemDNSState.networkHandle = previousHandle
 		systemDNSState.initialized = previousInitialized
 		systemDNSState.Unlock()
 		resolver.DefaultResolver = previousDefault
@@ -141,42 +147,104 @@ func TestAndroidSystemDNSLifecycle(t *testing.T) {
 			}
 		}
 	}
-	put := func(body string, want int) {
-		t.Helper()
-		request := httptest.NewRequest(http.MethodPut, "/dns/system", strings.NewReader(body))
-		response := httptest.NewRecorder()
-		putSystemDNS(response, request)
-		if response.Code != want {
-			t.Fatalf("PUT /dns/system %s: status %d, body %s; want %d", body, response.Code, response.Body.String(), want)
-		}
-	}
-	body := func(server string) string { return fmt.Sprintf("[%q]", server) }
-
-	if err := updateSystemDNSCommaList(""); err != nil {
+	if err := updateSystemDNSCommaList("", 1); err != nil {
 		t.Fatal(err)
 	}
 	assertEmpty("empty.mishka.invalid")
-	if err := updateSystemDNSCommaList(first); err != nil {
+	if err := updateSystemDNSCommaList(first, 1); err != nil {
 		t.Fatal(err)
 	}
 	const cached = "cached.mishka.invalid"
 	assertAnswer(cached, "192.0.2.10")
 
-	for i, malformed := range []string{
-		`null`, `[] []`, `["dns.example:53"]`, `["127.0.0.1:0"]`,
-		fmt.Sprintf(`["%s", "not-an-address"]`, first),
-	} {
-		put(malformed, http.StatusBadRequest)
+	for i, malformed := range []string{"dns.example:53", "127.0.0.1:0", first + ",not-an-address"} {
+		if err := updateSystemDNSCommaList(malformed, 2); err == nil {
+			t.Fatal("malformed network snapshot accepted")
+		}
 		assertAnswer(fmt.Sprintf("malformed-%d.mishka.invalid", i), "192.0.2.10")
 	}
-	if err := updateSystemDNSCommaList(first + ",bad"); err == nil {
+	if err := updateSystemDNSCommaList(first+",bad", 1); err == nil {
 		t.Fatal("malformed comma list was accepted")
 	}
 	assertAnswer("malformed-comma.mishka.invalid", "192.0.2.10")
 
-	put(body(second), http.StatusNoContent)
+	initialVersion := networkVersion()
+	if err := updateSystemDNSCommaList(second, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateNetwork([]string{first}, 1, &initialVersion); err != nil {
+		t.Fatal(err)
+	}
 	// 四类消费者复用相同域名，独立直连缓存也必须立刻读到新网络的答案。
 	assertAnswer(cached, "192.0.2.20")
-	put(`[]`, http.StatusNoContent)
+	if err := updateSystemDNSCommaList("", 3); err != nil {
+		t.Fatal(err)
+	}
 	assertEmpty(cached)
+}
+
+type waitingRuleProvider struct {
+	P.RuleProvider
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (p waitingRuleProvider) Initial() error {
+	close(p.entered)
+	<-p.release
+	return p.RuleProvider.Initial()
+}
+
+func TestNetworkUpdateWhileProviderInitializes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	embedctx.Set(ctx)
+	home := C.Path.HomeDir()
+	dir := t.TempDir()
+	C.SetHomeDir(dir)
+	defer C.SetHomeDir(home)
+	raw, err := compileRaw([]byte(`
+dns:
+  enable: true
+  nameserver: ['system://']
+rule-providers:
+  waiting: {type: inline, behavior: domain, payload: [example.com]}
+rules: ['MATCH,DIRECT']
+`), nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ParseRawConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+	defer s.stop()
+	gate := waitingRuleProvider{cfg.RuleProviders["waiting"], make(chan struct{}), make(chan struct{})}
+	cfg.RuleProviders["waiting"] = gate
+	applied := make(chan struct{})
+	go func() { s.applyConfig(cfg); close(applied) }()
+	defer func() { close(gate.release); <-applied }()
+	select {
+	case <-gate.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider did not start")
+	}
+	server := startLocalSystemDNSServer(t, "192.0.2.42")
+	updated := make(chan error, 1)
+	go func() { updated <- updateSystemDNSCommaList(server, 42) }()
+	select {
+	case err := <-updated:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("DNS update blocked on provider initialization")
+	}
+	query, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	ips, err := resolver.LookupIPv4(query, "during-provider.mishka.invalid")
+	if err != nil || len(ips) != 1 || ips[0].String() != "192.0.2.42" {
+		t.Fatalf("startup DNS lookup = %v, %v", ips, err)
+	}
 }

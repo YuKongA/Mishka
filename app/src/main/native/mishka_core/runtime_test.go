@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,17 +12,15 @@ import (
 
 func parseRuntimeConfig(t *testing.T, data []byte, override string) *config.Config {
 	t.Helper()
-	previousOverride := config.OverrideJSONPath
-	t.Cleanup(func() { config.OverrideJSONPath = previousOverride })
-	config.OverrideJSONPath = ""
-	if override != "" {
-		path := filepath.Join(t.TempDir(), "override.json")
-		if err := os.WriteFile(path, []byte(override), 0600); err != nil {
-			t.Fatal(err)
-		}
-		config.OverrideJSONPath = path
+	dir := t.TempDir()
+	previous := Const.Path.HomeDir()
+	Const.SetHomeDir(dir)
+	t.Cleanup(func() { resetProfileCache(); Const.SetHomeDir(previous) })
+	raw, err := compileRaw(data, []byte(override), dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	cfg, err := config.Parse(data)
+	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,19 +68,28 @@ func TestRuntimeTunStackWithEncryptedSubscription(t *testing.T) {
 	}
 }
 
-func TestRuntimeTunCongestionController(t *testing.T) {
-	for _, fd := range []int{0, 42} {
-		t.Run(fmt.Sprintf("fd=%d", fd), func(t *testing.T) {
-			subscription := []byte("tun:\n  enable: true\n  congestion-controller: bbr\n")
-			override := fmt.Sprintf(`{ "tun": { "file-descriptor": %d, "mtu": 9000, "auto-route": false } }`, fd)
-			got := parseRuntimeConfig(t, subscription, override).General.Tun.CongestionController
-			want := "bbr"
-			if fd > 0 {
-				want = ""
-			}
-			if got != want {
-				t.Fatalf("TUN congestion controller = %q, want %q", got, want)
-			}
-		})
+func TestSubscriptionCannotAcquirePrivilegedInbounds(t *testing.T) {
+	raw, err := compileRaw([]byte("tun: {enable: true, file-descriptor: 99, auto-route: true, congestion-controller: bbr}\niptables: {enable: true}\ntproxy-port: 4321\nntp: {write-to-system: true}\n"), nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.Tun.Enable || raw.Tun.FileDescriptor != 0 || raw.Tun.AutoRoute || raw.Tun.CongestionController != "" || raw.IPTables.Enable || raw.TProxyPort != 0 || raw.NTP.WriteToSystem {
+		t.Fatal("unsafe configuration reached executor")
+	}
+}
+
+func TestProviderPathsAreConfinedBeforePrefetch(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{"../outside", "/etc/hosts", ".mishka/config", "GeoIP.dat", "config.yaml", "cache.db"} {
+		_, err := compileRaw([]byte("proxy-providers:\n  bad:\n    type: file\n    path: "+path), nil, dir)
+		if err == nil {
+			t.Errorf("accepted provider path %q", path)
+		}
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compileRaw([]byte("rule-providers:\n  bad:\n    path: escape/new-file"), nil, dir); err == nil {
+		t.Fatal("accepted symlink")
 	}
 }

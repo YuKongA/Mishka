@@ -1,7 +1,6 @@
 [submodule "mihomo"]
 	path = mihomo
-	url = https://github.com/YuKongA/mihomo.git
-	branch = Mishka
+	url = https://github.com/MetaCubeX/mihomo.git
 [submodule "scripta"]
 	path = scripta
 	url = https://github.com/YuKongA/scripta.git

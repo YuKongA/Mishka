@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,11 +15,7 @@ import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import top.yukonga.mishka.R
 import top.yukonga.mishka.data.database.getAppDatabase
-import top.yukonga.mishka.data.repository.OverrideJsonStore
 import top.yukonga.mishka.data.repository.ProfileProcessor
-import top.yukonga.mishka.data.repository.SubscriptionProxyResolver
-import top.yukonga.mishka.data.repository.SubscriptionRepositoryImpl
-import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProxyServiceController
 import top.yukonga.mishka.util.describe
 import top.yukonga.mishka.service.TransitionWakeLock.releaseQuietly
@@ -40,8 +37,7 @@ class ProfileWorker : Service() {
     @Volatile
     private var foregroundFailed = false
 
-    // 与 UI 侧共享同一 store：内存值是权威值，自建实例读不到刚落的设置
-    private val overrideStore: OverrideJsonStore by inject()
+    private val processor: ProfileProcessor by inject()
 
     private val updateScheduler: ProfileUpdateScheduler by inject()
 
@@ -124,8 +120,7 @@ class ProfileWorker : Service() {
                             emptyList<String>() to null
                         }
                     }
-                    // 同批多个定时更新全部完成后再触发一次重启，避免切掉后续订阅的 mixed-port
-                    // 代理连接，也避免 ROOT 重启的 RootRuntimeCache.release 卡在下一条订阅的 processLock 上。
+                    // Wait for the whole batch so a restart cannot interrupt the remaining downloads.
                     drained.forEach { id ->
                         runCatching { serviceController.restartAfterProfileUpdate(id) }
                             .onFailure { Log.e(TAG, "Failed to trigger restart after updating $id", it) }
@@ -158,25 +153,6 @@ class ProfileWorker : Service() {
         val notificationManager = getSystemService(NotificationManager::class.java)
         val statusId = NotificationHelper.profileProgressId(uuid)
 
-        val storage = PlatformStorage(this)
-        val fileManager = AndroidProfileFileManager(this)
-        val repo = SubscriptionRepositoryImpl(
-            importedDao = importedDao,
-            pendingDao = database.pendingDao(),
-            selectionDao = database.selectionDao(),
-            storage = storage,
-            fileManager = fileManager,
-            scope = scope,
-            database = database,
-        )
-        val proxyResolver = SubscriptionProxyResolver(storage, overrideStore)
-        val processor = ProfileProcessor(
-            repo = repo,
-            fileManager = fileManager,
-            defaultProfileName = getString(R.string.subscription_default_name),
-            proxyResolver = proxyResolver,
-        )
-
         try {
             notificationManager.notify(
                 statusId,
@@ -191,6 +167,8 @@ class ProfileWorker : Service() {
             Log.i(TAG, "Profile ${imported.name} updated successfully")
             // 下次闹钟不在这里布置：update 写回 imported 表会让 ProfileUpdateScheduler 的
             // Flow 重新对账，按刚刷新的 config.yaml mtime 续期
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to update profile ${imported.name}", e)
             NotificationHelper.notifyProfileUpdateFailed(

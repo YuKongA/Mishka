@@ -58,6 +58,7 @@ fun ExternalControlScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val resetDoneMsg = stringResource(R.string.dialog_reset_done)
     val notModifiedStr = stringResource(R.string.common_not_modified)
+    val invalidControllerMsg = stringResource(R.string.external_control_invalid_address)
 
     var showEditDialog by remember { mutableStateOf(false) }
     val controllerTextState = rememberTextFieldState()
@@ -105,10 +106,10 @@ fun ExternalControlScreen(
                         CardItem("controller") {
                             ArrowPreference(
                                 title = stringResource(R.string.external_control_ip),
-                                summary = uiState.externalController ?: notModifiedStr,
+                                summary = uiState.externalController,
                                 onClick = {
                                     controllerTextState.edit {
-                                        replace(0, length, uiState.externalController ?: "")
+                                        replace(0, length, uiState.externalController)
                                     }
                                     showEditDialog = true
                                 },
@@ -178,7 +179,7 @@ fun ExternalControlScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 GlassDialogTextButton(
-                    text = stringResource(R.string.common_not_modified),
+                    text = stringResource(R.string.external_control_default),
                     modifier = Modifier.weight(1f),
                     onClick = {
                         viewModel.setExternalController(null)
@@ -196,9 +197,11 @@ fun ExternalControlScreen(
                     modifier = Modifier.weight(1f),
                     role = GlassDialogButtonRole.Primary,
                     onClick = {
-                        val value = controllerTextState.text.toString().trim().takeIf { it.isNotEmpty() }
-                        viewModel.setExternalController(value)
-                        showEditDialog = false
+                        if (viewModel.setExternalController(controllerTextState.text.toString())) {
+                            showEditDialog = false
+                        } else {
+                            showToast(invalidControllerMsg)
+                        }
                     },
                 )
             }

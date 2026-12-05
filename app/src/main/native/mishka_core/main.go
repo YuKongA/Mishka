@@ -37,9 +37,10 @@ var (
 
 //export mishkaCoreInit
 func mishkaCoreInit(homeDir *C.char, userAgent *C.char) {
-	// homeDir 决定 mihomo 读 GeoIP/GeoSite/ASN 数据库的位置；进程级全局，只设一次。
+	// 配置沙箱切换 home，APK 内置 Geo 数据始终从同一个目录读取。
 	initOnce.Do(func() {
-		constant.SetHomeDir(C.GoString(homeDir))
+		constant.BundledGeoDir = C.GoString(homeDir)
+		constant.SetHomeDir(constant.BundledGeoDir)
 		resolver.DisableIPv6 = false
 	})
 	ua := C.GoString(userAgent)

@@ -19,12 +19,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.mishka.R
-import top.yukonga.mishka.data.bridge.MishkaCoreBridge
-import top.yukonga.mishka.platform.ProfileFileManager
 import top.yukonga.mishka.platform.showToast
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
 import top.yukonga.mishka.ui.component.BackNavigationIcon
@@ -33,6 +32,7 @@ import top.yukonga.mishka.ui.component.blur.BlurredBar
 import top.yukonga.mishka.ui.component.blur.rememberBlurBackdrop
 import top.yukonga.mishka.ui.theme.LocalAppDarkMode
 import top.yukonga.mishka.ui.util.horizontalCutoutPadding
+import top.yukonga.mishka.util.describe
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -59,12 +59,23 @@ fun FileManagerEditorScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var isSaving by remember { mutableStateOf(false) }
+    var loaded by remember(uuid, relativePath, fileManager) { mutableStateOf(false) }
 
     LaunchedEffect(uuid, relativePath, fileManager) {
-        val content = withContext(Dispatchers.IO) {
-            fileManager?.readImportedFile(uuid, relativePath)
-        } ?: ""
-        controller.setDocument(content)
+        if (fileManager == null) return@LaunchedEffect
+        try {
+            val content = withContext(Dispatchers.IO) { fileManager.readImportedFile(uuid, relativePath) }
+            if (content == null) {
+                showToast(context.getString(R.string.file_manager_read_failed, relativePath), long = true)
+            } else {
+                controller.setDocument(content)
+                loaded = true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            showToast(context.getString(R.string.file_manager_read_failed, e.describe()), long = true)
+        }
     }
 
     val backdrop = rememberBlurBackdrop()
@@ -79,48 +90,29 @@ fun FileManagerEditorScreen(
                     expandable = false,
                     navigationIcon = { BackNavigationIcon(onBack) },
                     actions = {
-                        val canSave = controller.isModified && !isSaving && fileManager != null
+                        val canSave = loaded && controller.isModified && !isSaving
                         TopBarIconButton(
                             enabled = canSave,
                             isLoading = isSaving,
                             glassIcon = MiuixIcons.Glass.GlassOk,
                             contentDescription = stringResource(R.string.file_manager_save),
                             onClick = onSave@{
-                                if (fileManager == null) return@onSave
+                                if (subscriptionViewModel == null) return@onSave
                                 // 版本号与文本必须同刻捕获：校验期间的继续编辑不能被 markSaved 误吞
                                 val version = controller.documentVersion
                                 val newContent = controller.getText(controller.lineEnding)
-                                // 取被编辑订阅的自定义 UA：校验阶段也走 in-process bridge，需要复用同一 UA
-                                // 否则 GeoIP/provider 缺失时下载会用默认 UA 触发服务端拦截
-                                val userAgent = subscriptionViewModel.uiState.value
-                                    .subscriptions
-                                    .find { it.id == uuid }
-                                    ?.userAgent
-                                    .orEmpty()
                                 isSaving = true
                                 scope.launch {
-                                    val err = runCatching {
-                                        saveWithValidation(
-                                            fileManager = fileManager,
-                                            uuid = uuid,
-                                            relativePath = relativePath,
-                                            newContent = newContent,
-                                            userAgent = userAgent,
-                                        )
-                                    }
-                                    isSaving = false
-                                    err.onSuccess { errMsg ->
-                                        if (errMsg == null) {
-                                            controller.markSaved(version)
-                                            showToast(context.getString(R.string.file_manager_saved))
-                                        } else {
-                                            showToast(context.getString(R.string.file_manager_save_failed, errMsg), long = true)
-                                        }
-                                    }.onFailure { t ->
-                                        showToast(
-                                            context.getString(R.string.file_manager_save_failed, t.message ?: "unknown"),
-                                            long = true,
-                                        )
+                                    try {
+                                        subscriptionViewModel.saveEditedFile(uuid, relativePath, newContent, isYamlPath(relativePath))
+                                        controller.markSaved(version)
+                                        showToast(context.getString(R.string.file_manager_saved))
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        showToast(context.getString(R.string.file_manager_save_failed, e.describe()), long = true)
+                                    } finally {
+                                        isSaving = false
                                     }
                                 }
                             },
@@ -156,6 +148,7 @@ fun FileManagerEditorScreen(
             CompositionLocalProvider(LocalOverscrollFactory provides null) {
                 CodeEditor(
                     controller = controller,
+                    readOnly = !loaded,
                     language = when {
                         isYamlPath(relativePath) -> EditorLanguage.Yaml
                         isJavaScriptPath(relativePath) -> EditorLanguage.JavaScript
@@ -178,36 +171,3 @@ private fun isJavaScriptPath(path: String): Boolean =
     path.endsWith(".js", ignoreCase = true) ||
             path.endsWith(".mjs", ignoreCase = true) ||
             path.endsWith(".cjs", ignoreCase = true)
-
-// 仅校验 YAML（config.yaml / .yml / .yaml），其他文件直接写盘。返回 null 表示通过。
-private suspend fun saveWithValidation(
-    fileManager: ProfileFileManager,
-    uuid: String,
-    relativePath: String,
-    newContent: String,
-    userAgent: String,
-): String? = withContext(Dispatchers.IO) {
-    if (!isYamlPath(relativePath)) {
-        fileManager.writeImportedFile(uuid, relativePath, newContent)
-        return@withContext null
-    }
-    val original = fileManager.readImportedFile(uuid, relativePath)
-    fileManager.writeImportedFile(uuid, relativePath, newContent)
-    val workDir = fileManager.getImportedDir(uuid)
-    val err = runCatching {
-        MishkaCoreBridge.fetchAndValid(
-            workDir = workDir,
-            url = "",
-            force = false,
-            httpProxy = null,
-            userAgent = userAgent,
-            // imported/ 下的 config 已在导入时解密为明文，重校验无需 age 密钥
-            ageSecretKey = "",
-            onProgress = {},
-        )
-    }.exceptionOrNull()?.message
-    if (err != null && original != null) {
-        fileManager.writeImportedFile(uuid, relativePath, original)
-    }
-    err
-}

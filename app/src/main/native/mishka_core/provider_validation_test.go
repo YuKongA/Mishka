@@ -1,0 +1,409 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"mishka_core/embedctx"
+
+	"github.com/metacubex/bbolt"
+	"github.com/metacubex/mihomo/component/profile/cachefile"
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
+	ruleProvider "github.com/metacubex/mihomo/rules/provider"
+)
+
+const testProxyBody = "proxies:\n  - {name: usable, type: direct}\n"
+
+func writeProviderFixture(t *testing.T, dir, file, contents string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProviderRefreshKeepsUsableCacheAndQuota(t *testing.T) {
+	const accepted = "upload=3; download=5; total=20; expire=12"
+	for _, bad := range []struct{ name, body string }{
+		{"empty", ""},
+		{"invalid", "proxies: [{name: other, type: unknown}]"},
+		{"oversize", testProxyBody + "#"},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			dir := t.TempDir()
+			var attempt atomic.Int32
+			mux := http.NewServeMux()
+			s := httptest.NewServer(mux)
+			defer s.Close()
+			mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, "proxy-providers:\n  managed:\n    type: http\n    url: %s/content\n    path: providers.yaml\n    size-limit: %d\n    header: {X-Token: [test]}\n    health-check: {enable: true, url: '%s/check', interval: 1, lazy: false}\n", s.URL, len(testProxyBody), s.URL)
+			})
+			mux.HandleFunc("/check", func(w http.ResponseWriter, r *http.Request) { t.Error("validation started a health check") })
+			mux.HandleFunc("/content", func(w http.ResponseWriter, r *http.Request) {
+				if r.UserAgent() != "fixture" || r.Header.Get("X-Token") != "test" {
+					t.Error("provider request lost its headers")
+				}
+				if attempt.Add(1) == 1 {
+					w.Header().Set("subscription-userinfo", accepted)
+					fmt.Fprint(w, testProxyBody)
+				} else {
+					w.Header().Set("subscription-userinfo", "total=999")
+					fmt.Fprint(w, bad.body)
+				}
+			})
+			for pass := range 2 {
+				r, err := runFetchAndValid(context.Background(), 51, dir, s.URL+"/config", true, "", "fixture")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if pass == 0 && (r.Total != 20 || r.Upload != 3 || r.Download != 5 || r.Expire != 12) {
+					t.Fatalf("accepted quota: %+v", r)
+				}
+				if pass == 1 && r.Total != 0 {
+					t.Fatalf("rejected quota: %+v", r)
+				}
+			}
+			if _, err := runFetchAndValid(context.Background(), 51, dir, "", false, "", "fixture"); err != nil {
+				t.Fatal(err)
+			}
+			if n := attempt.Load(); n != 2 {
+				t.Fatalf("provider requests = %d", n)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "providers.yaml"))
+			if err != nil || string(b) != testProxyBody {
+				t.Fatalf("cache = %q, %v", b, err)
+			}
+			db, err := bbolt.Open(filepath.Join(dir, "cache.db"), 0600, &bbolt.Options{ReadOnly: true, Timeout: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.View(func(tx *bbolt.Tx) error {
+				b := tx.Bucket([]byte("subscriptioninfo"))
+				if b == nil || string(b.Get([]byte(cachefile.SubscriptionInfoKey("managed", s.URL+"/content")))) != accepted {
+					t.Error("accepted provider quota missing or overwritten")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestProviderRequiredContentsAndFallback(t *testing.T) {
+	var mrs bytes.Buffer
+	if err := ruleProvider.ConvertToMrs([]byte("+.example.org\n"), P.Domain, P.TextRule, &mrs); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, section, options, body string
+		valid                        bool
+	}{
+		{"missing", "proxy", "", "", false},
+		{"invalid-adapter", "proxy", "", "proxies: [{name: x, type: unsupported}]", false},
+		{"filtered", "proxy", ", filter: unmatched", testProxyBody, false},
+		{"proxy-fallback", "proxy", ", payload: [{name: x, type: direct}]", "broken", true},
+		{"filtered-fallback", "proxy", ", filter: unmatched, payload: [{name: x, type: direct}]", "", false},
+		{"yaml", "rule", ", behavior: domain", "payload:\n  - +.example.org\n", true},
+		{"missing-yaml-payload", "rule", ", behavior: domain", "unrelated:\n  - +.example.org\n", false},
+		{"text", "rule", ", behavior: classical, format: text", "DOMAIN,example.org\n", true},
+		{"invalid-text", "rule", ", behavior: classical, format: text", "MATCH\n# comment\n", false},
+		{"rule-fallback", "rule", ", behavior: ipcidr, payload: [127.0.0.0/8]", "", true},
+		{"invalid-rule-fallback", "rule", ", behavior: classical, payload: [MATCH]", "", false},
+		{"missing-bundle", "rule", ", behavior: domain, format: mrs, path-in-bundle: missing.mrs", "", false},
+		{"mrs", "rule", ", behavior: domain, format: mrs", mrs.String(), true},
+		{"mrs-truncated", "rule", ", behavior: domain, format: mrs", mrs.String()[:mrs.Len()/2], false},
+		{"mrs-wrong-behavior", "rule", ", behavior: ipcidr, format: mrs", mrs.String(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeProviderFixture(t, dir, "config.yaml", fmt.Sprintf("%s-providers:\n  required-by-name: {type: file, path: resource%s}\n", tc.section, tc.options))
+			if tc.body != "" {
+				writeProviderFixture(t, dir, "resource", tc.body)
+			}
+			_, err := runFetchAndValid(context.Background(), 52, dir, "", false, "", "")
+			if tc.valid && err != nil || !tc.valid && (err == nil || !strings.Contains(err.Error(), "required-by-name")) {
+				t.Fatalf("valid=%v, err=%v", tc.valid, err)
+			}
+		})
+	}
+}
+
+func TestProviderFetchRepairsOrRejectsInvalidCache(t *testing.T) {
+	for _, body := range []string{testProxyBody, "proxies: []"} {
+		dir := t.TempDir()
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
+		writeProviderFixture(t, dir, "config.yaml", fmt.Sprintf("proxy-providers:\n  remote: {type: http, url: '%s', path: resource}\n", s.URL))
+		writeProviderFixture(t, dir, "resource", "invalid")
+		_, err := runFetchAndValid(context.Background(), 53, dir, "", false, "", "")
+		s.Close()
+		if body == testProxyBody && err != nil || body != testProxyBody && (err == nil || !strings.Contains(err.Error(), "remote")) {
+			t.Fatalf("candidate=%q, err=%v", body, err)
+		}
+	}
+}
+
+func TestProviderCancellationDrainsPrefetch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, testProxyBody)
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer s.Close()
+	dir := t.TempDir()
+	writeProviderFixture(t, dir, "config.yaml", fmt.Sprintf("proxy-providers:\n  remote: {type: http, url: '%s', path: resource, payload: [{name: fallback, type: direct}]}\n", s.URL))
+	done := make(chan error, 1)
+	go func() { _, err := runFetchAndValid(ctx, 54, dir, "", false, "", ""); done <- err }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("ended before request: %v", err)
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("no provider request")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider fetch did not stop")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "resource")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial file published")
+	}
+	temps, err := filepath.Glob(filepath.Join(dir, ".download-*"))
+	if err != nil || len(temps) > 0 {
+		t.Fatalf("staging files: %v, %v", temps, err)
+	}
+}
+
+func TestProviderRuleRefreshPreservesMRS(t *testing.T) {
+	var good bytes.Buffer
+	if err := ruleProvider.ConvertToMrs([]byte("192.0.2.0/24\n"), P.IPCIDR, P.TextRule, &good); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	var attempts atomic.Int32
+	mux := http.NewServeMux()
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "rule-providers:\n  network: {type: http, url: '%s/content', path: rules.mrs, behavior: ipcidr, format: mrs}\n", s.URL)
+	})
+	mux.HandleFunc("/content", func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			_, _ = w.Write(good.Bytes())
+			return
+		}
+		fmt.Fprint(w, "maintenance")
+	})
+	for range 2 {
+		if _, err := runFetchAndValid(context.Background(), 55, dir, s.URL+"/config", true, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "rules.mrs"))
+	if err != nil || !bytes.Equal(b, good.Bytes()) {
+		t.Fatalf("cached MRS was replaced: %v", err)
+	}
+}
+
+func TestProviderSharedPathKeepsBothConsumersUsable(t *testing.T) {
+	dir := t.TempDir()
+	const old = "proxies: [{name: A, type: direct}, {name: B, type: direct}]\n"
+	var attempts atomic.Int32
+	mux := http.NewServeMux()
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "proxy-providers:\n  reader: {type: file, path: shared, filter: A}\n  writer: {type: http, url: '%s/content', path: shared, filter: B}\n", s.URL)
+	})
+	mux.HandleFunc("/content", func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			fmt.Fprint(w, old)
+			return
+		}
+		fmt.Fprint(w, "proxies: [{name: B, type: direct}]")
+	})
+	for range 2 {
+		if _, err := runFetchAndValid(context.Background(), 56, dir, s.URL+"/config", true, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "shared")); err != nil || string(b) != old {
+		t.Fatalf("shared cache = %q, %v", b, err)
+	}
+}
+
+func TestProviderURLChangeRejectsOldExplicitCache(t *testing.T) {
+	for _, refresh := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refresh=%t", refresh), func(t *testing.T) {
+			dir := t.TempDir()
+			var target atomic.Bool
+			var available atomic.Bool
+			var requests atomic.Int32
+			const path = "proxies/0123456789abcdef0123456789abcdef"
+			profile := func(url, name string) string {
+				if name == "new" {
+					return fmt.Sprintf("proxy-providers:\n  remote: {TYPE: http, URL: '%s/%s', path: %s}\n", url, name, path)
+				}
+				return fmt.Sprintf("proxy-providers:\n  remote: {type: http, url: '%s/%s', path: %s}\n", url, name, path)
+			}
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/config":
+					name := "old"
+					if target.Load() {
+						name = "new"
+					}
+					fmt.Fprint(w, profile("http://"+r.Host, name))
+				case "/old":
+					w.Header().Set("subscription-userinfo", "total=42")
+					fmt.Fprint(w, testProxyBody)
+				case "/new":
+					requests.Add(1)
+					if available.Load() {
+						fmt.Fprint(w, "proxies: [{name: new, type: direct}]")
+						return
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			defer s.Close()
+			if _, err := runFetchAndValid(context.Background(), 57, dir, s.URL+"/config", true, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			target.Store(true)
+			if !refresh {
+				writeProviderFixture(t, dir, "config.yaml", profile(s.URL, "new"))
+			}
+			if _, err := runFetchAndValid(context.Background(), 57, dir, s.URL+"/config", refresh, "", ""); err == nil {
+				t.Fatal("a new source was accepted with old cached nodes")
+			}
+			if requests.Load() != 1 {
+				t.Fatal("validation did not try the new source")
+			}
+			available.Store(true)
+			if _, err := runFetchAndValid(context.Background(), 57, dir, s.URL+"/config", refresh, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(filepath.Join(dir, path)); err != nil || !bytes.Contains(b, []byte("name: new")) {
+				t.Fatalf("unexpected provider cache %q: %v", b, err)
+			}
+			previous := C.Path.HomeDir()
+			C.SetHomeDir(dir)
+			defer func() { resetProfileCache(); C.SetHomeDir(previous) }()
+			raw, err := compileRaw([]byte(profile(s.URL, "new")), nil, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.ParseRawConfig(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer destroyProviders(cfg)
+			provider := cfg.Providers["remote"]
+			if err := provider.Initial(); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := json.Marshal(provider); err != nil || bytes.Contains(b, []byte(`"subscriptionInfo"`)) {
+				t.Fatalf("new provider inherited old quota: %s, %v", b, err)
+			}
+		})
+	}
+}
+
+func TestNamedProviderRouteLoadsAfterProxyGraphIsReady(t *testing.T) {
+	const destination = "provider-route.invalid:80"
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.URL.Host != destination {
+			t.Errorf("unexpected outbound request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err == nil {
+			err = rw.Flush()
+		}
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		req, err := http.ReadRequest(rw.Reader)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer req.Body.Close()
+		if req.URL.Path != "/provider" {
+			t.Errorf("provider path = %s", req.URL.Path)
+		}
+		fmt.Fprintf(rw, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(testProxyBody), testProxyBody)
+		if err := rw.Flush(); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer proxy.Close()
+	dir := t.TempDir()
+	data := fmt.Sprintf(`proxies:
+  - {name: provider-egress, type: http, server: 127.0.0.1, port: %d}
+proxy-providers:
+  remote: {type: http, url: 'http://%s/provider', path: provider.yaml, proxy: provider-egress}
+rules: ['MATCH,DIRECT']
+`, proxy.Listener.Addr().(*net.TCPAddr).Port, destination)
+	writeProviderFixture(t, dir, "config.yaml", data)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := runFetchAndValid(ctx, 58, dir, "", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "provider.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("worker should leave routed provider uncached: %v", err)
+	}
+	previous := C.Path.HomeDir()
+	C.SetHomeDir(dir)
+	defer C.SetHomeDir(previous)
+	embedctx.Set(ctx)
+	raw, err := compileRaw([]byte(data), nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ParseRawConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+	defer s.stop()
+	s.applyConfig(cfg)
+	proxies := cfg.Providers["remote"].Proxies()
+	if len(proxies) != 1 || proxies[0].Name() != "usable" {
+		t.Fatalf("provider did not load through its named route: %v", proxies)
+	}
+}

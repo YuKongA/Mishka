@@ -84,6 +84,12 @@ abstract class GoBuildTask : DefaultTask() {
             ?.absolutePath ?: exeName
 
         val args = mutableListOf<String>(goExe, "build")
+        val overlayDir = temporaryDir.resolve("upstream-overlay")
+        execOps.exec {
+            workingDir = goSourceDir.get().asFile
+            commandLine("python3", "overlay.py", overlayDir.absolutePath)
+        }
+        args += "-overlay=${overlayDir.resolve("overlay.json").absolutePath}"
         buildTags.get().takeIf { it.isNotEmpty() }?.let {
             args += "-tags"
             args += it.joinToString(",")

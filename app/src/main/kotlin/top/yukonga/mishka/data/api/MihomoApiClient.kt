@@ -199,14 +199,6 @@ class MihomoApiClient(
             }
         }.body()
 
-    suspend fun updateSystemDns(servers: List<String>) {
-        val response: HttpResponse = client.put("$baseUrl/dns/system") {
-            contentType(ContentType.Application.Json)
-            setBody(servers)
-        }
-        ensureSuccess(response, "system DNS")
-    }
-
     // === 缓存 ===
 
     suspend fun flushFakeIp() {

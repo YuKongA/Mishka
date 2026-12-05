@@ -14,7 +14,7 @@
     <!-- VPN Notifications -->
     <string name="notification_loading">正在启动…</string>
     <string name="notification_running_title">Mishka 运行中</string>
-    <string name="notification_running_content">模式: %1$s</string>
+    <string name="notification_running_content">VPN 已连接</string>
     <string name="notification_wifi_policy_title">Wi-Fi 自动切换</string>
     <string name="notification_wifi_policy_service_content">等待 Wi-Fi 变化</string>
     <string name="notification_wifi_policy_stop_enter">已匹配 Wi-Fi，代理服务已关闭</string>
@@ -59,17 +59,9 @@
     <string name="error_vpn_no_selected_apps">请至少选择一个已安装且不是 Mishka 的应用，再启动 VPN</string>
     <string name="error_vpn_not_ready">VPN 启动未完成，或控制 API 不可用</string>
     <string name="error_start_failed">启动失败</string>
-    <string name="error_root_failed">无法获取 Root 权限</string>
-    <string name="error_mihomo_not_found">mihomo 二进制文件未找到</string>
-    <string name="error_fork_failed">fork+exec 失败</string>
-    <string name="error_root_start_failed">root 启动失败</string>
-    <string name="error_mihomo_exited">mihomo 进程启动后立即退出</string>
-    <string name="error_api_not_ready">mihomo 进程运行中但 API 无响应</string>
-    <string name="error_mihomo_start_failed">mihomo 启动失败:\n%1$s</string>
     <string name="error_generic_start_failed">启动失败: %1$s</string>
     <string name="error_foreground_failed">前台服务启动失败: %1$s</string>
     <string name="error_tun_init_failed">TUN 初始化失败: %1$s</string>
-    <string name="error_tproxy_unsupported">ROOT TPROXY 模式需要内核 xt_TPROXY / xt_socket 模块，当前设备不支持</string>
     <string name="error_no_active_profile">没有可用的订阅，请先导入订阅再启动代理</string>
 
     <!-- Navigation -->
@@ -113,32 +105,15 @@
     <string name="home_stopped">已停止</string>
     <string name="home_mode">代理模式</string>
     <string name="home_tun">TUN Stack</string>
-    <string name="home_inbound">入站</string>
-    <string name="home_inbound_tproxy">TPROXY:%1$d</string>
     <string name="home_switch_mode">切换代理模式</string>
     <string name="home_switch_tun_stack">切换 TUN Stack</string>
     <string name="home_uptime_seconds">%1$d 秒</string>
     <string name="home_uptime_minutes">%1$d 分钟</string>
     <string name="home_uptime_hours_minutes">%1$d 小时 %2$d 分</string>
     <string name="home_uptime_days_hours">%1$d 天 %2$d 时</string>
-    <string name="home_startup_cleaning">清理残留状态</string>
-    <string name="home_startup_reconnecting">重连内核</string>
     <string name="home_startup_preparing">准备运行环境</string>
     <string name="home_startup_establishing_vpn">建立 VPN 通道</string>
     <string name="home_startup_starting_core">启动内核</string>
-    <string name="home_startup_transforming">应用覆写规则</string>
-    <string name="home_startup_parsing">解析配置</string>
-    <string name="home_startup_downloading_geo">下载 Geo 数据</string>
-    <string name="home_startup_loading_geo">加载 Geo 规则</string>
-    <string name="home_startup_loading_geo_progress">加载 Geo 规则 (%1$d/%2$d)</string>
-    <string name="home_startup_starting_listeners">启动监听服务</string>
-    <string name="home_startup_loading_proxy_providers">加载节点源</string>
-    <string name="home_startup_loading_proxy_providers_progress">加载节点源 (%1$d/%2$d)</string>
-    <string name="home_startup_loading_rule_providers">加载规则集</string>
-    <string name="home_startup_loading_rule_providers_progress">加载规则集 (%1$d/%2$d)</string>
-    <string name="home_startup_downloading_ui">下载外部面板</string>
-    <string name="home_startup_starting_dns">启动 DNS 服务</string>
-    <string name="home_startup_applying_rules">配置路由规则</string>
 
     <!-- Home - Action Buttons -->
     <string name="home_restart">重启</string>
@@ -178,7 +153,9 @@
 
     <!-- Home - Bottom Cards -->
     <string name="home_subscription">订阅</string>
-    <string name="home_system">系统</string>
+    <string name="home_app_process">应用进程</string>
+    <string name="home_cpu_one_core">CPU · 单核</string>
+    <string name="home_memory_pss">内存 · PSS</string>
     <string name="home_used">已用</string>
     <string name="home_total">总量</string>
     <string name="home_subscription_provider_traffic">代理集合</string>
@@ -258,6 +235,8 @@
     <string name="error_import_failed">导入失败: %1$s</string>
     <string name="error_update_failed">更新失败: %1$s</string>
     <string name="error_save_failed">保存失败: %1$s</string>
+    <string name="error_delete_failed">无法删除订阅：%1$s</string>
+    <string name="error_cleanup_failed">无法清理订阅文件：%1$s</string>
     <string name="error_validation_failed">配置校验失败: %1$s</string>
     <string name="error_import_empty_body">订阅返回内容为空</string>
     <string name="error_import_invalid_scheme">URL 必须以 http:// 或 https:// 开头：%1$s</string>
@@ -325,16 +304,8 @@
     <string name="settings_title">设置</string>
     <string name="settings_network">网络</string>
     <string name="settings_general">通用</string>
-    <string name="settings_tun_mode">隧道模式</string>
-    <string name="settings_tun_vpn_summary">通过 VpnService</string>
-    <string name="settings_tun_root_tun_summary">自建 TUN 设备</string>
-    <string name="settings_tun_root_tproxy_summary">iptables TPROXY</string>
-    <string name="settings_tun_mode_vpn">VPN</string>
-    <string name="settings_tun_mode_root_tun">ROOT TUN</string>
-    <string name="settings_tun_mode_root_tproxy">ROOT TPROXY</string>
     <string name="settings_vpn_settings">VPN 设置</string>
     <string name="settings_vpn_summary">绕过私有网络、DNS 劫持、IPv6</string>
-    <string name="settings_tun_device">TUN 设备名称</string>
     <string name="settings_override_settings">覆写设置</string>
     <string name="settings_override_summary">端口、DNS、网络选项覆写</string>
     <string name="settings_meta_settings">Meta 设置</string>
@@ -345,7 +316,6 @@
     <string name="settings_wifi_policy_summary">在指定 Wi-Fi 下关闭服务或改为直连</string>
     <string name="settings_dynamic_notification">动态通知</string>
     <string name="settings_dynamic_notification_summary">在通知栏显示实时网速和流量</string>
-    <string name="settings_dynamic_notification_summary_root_unsupported">VPN 模式专用</string>
     <string name="settings_subscription_via_proxy">通过代理更新</string>
     <string name="settings_subscription_via_proxy_summary">更新订阅时使用代理</string>
     <string name="settings_restart_after_update">更新后重启代理</string>
@@ -424,34 +394,11 @@
     <string name="vpn_allow_ipv6">允许 IPv6</string>
     <string name="vpn_allow_ipv6_summary">通过代理路由 IPv6 流量</string>
 
-    <!-- ROOT 模式 -->
-    <string name="root_settings_title">ROOT 设置</string>
-    <string name="root_settings_summary">TUN 设备名、热点客户端流量</string>
-    <string name="root_section_device">TUN 设备</string>
-    <string name="root_section_tether">热点</string>
-    <string name="root_tether_mode_title">热点客户端流量</string>
-    <string name="root_tether_mode_bypass">绕过代理</string>
-    <string name="root_tether_mode_proxy">走代理</string>
-    <string name="root_tether_ifaces_title">热点接口名</string>
-    <string name="root_tether_ifaces_hint">每行一条，例如 wlan2</string>
-    <string name="root_tether_scan">检测当前接口</string>
-    <string name="root_tether_scan_scanning">扫描中...</string>
-    <string name="root_tether_scan_empty">未检测到活跃热点接口</string>
-    <string name="root_tether_scan_result_title">检测到以下接口</string>
-    <string name="root_tether_tproxy_unavailable_warning">当前内核缺少 xt_TPROXY 模块，已降级为兼容路径（吞吐略差，连接仍可用）。如需原生 TPROXY 性能，请更换支持该模块的内核。</string>
-    <string name="root_tproxy_tether_note">TPROXY 模式下所有热点流量由内核规则自动代理，无需切换「绕过 / 走代理」。</string>
-    <string name="root_tun_jumbo_mtu_title">大 MTU 与 GSO</string>
-    <string name="root_tun_jumbo_mtu_summary">mtu=9000 与 GSO 聚合，提升吞吐；丢分片时关闭</string>
-    <string name="root_attach_force_reapply_title">重连时强制重建规则</string>
-    <string name="root_attach_force_reapply_summary">重连运行中内核时强制重建 iptables 规则（仅热点规则丢失时开启）</string>
-
     <!-- Network Settings -->
     <string name="network_settings_title">覆写设置</string>
     <string name="network_proxy_ports">代理端口</string>
     <string name="network_http_port">HTTP 端口</string>
     <string name="network_socks_port">SOCKS 端口</string>
-    <string name="network_redir_port">Redir 端口</string>
-    <string name="network_tproxy_port">TProxy 端口</string>
     <string name="network_mixed_port">Mixed 端口</string>
     <string name="network_options">网络选项</string>
     <string name="network_allow_lan">允许局域网</string>
@@ -460,8 +407,6 @@
     <string name="network_log_level">日志等级</string>
     <string name="network_dns">DNS</string>
     <string name="network_dns_enable">启用 DNS</string>
-    <string name="network_dns_listen">监听地址</string>
-    <string name="network_dns_listen_title">DNS 监听地址</string>
     <string name="network_dns_use_hosts">使用 Hosts</string>
     <string name="network_dns_prefer_h3">优先 H3</string>
     <string name="network_dns_enhanced_mode">增强模式</string>
@@ -539,7 +484,9 @@
     <!-- External Control -->
     <string name="external_control_title">外部控制器</string>
     <string name="external_control_ip">API 地址</string>
-    <string name="external_control_controller_hint">HTTP API 的监听地址（例如 127.0.0.1:9090）。0.0.0.0 将被自动覆写为 127.0.0.1。</string>
+    <string name="external_control_controller_hint">HTTP API 仅供本机访问。请使用 127.0.0.1:9090 或 [::1]:9090 等回环地址。localhost 表示 127.0.0.1。</string>
+    <string name="external_control_invalid_address">请输入回环地址和 1 到 65535 之间的端口，例如 localhost:9090。</string>
+    <string name="external_control_default">默认</string>
     <string name="external_control_secret">API 密钥</string>
     <string name="external_control_secret_hint">HTTP API 的 Bearer 鉴权令牌。留空时优先使用订阅配置中的 secret；若订阅未设置则随机生成。</string>
     <string name="automation_title">自动化</string>
@@ -555,9 +502,10 @@
     <string name="file_manager_title">文件管理</string>
     <string name="file_manager_empty">暂无已导入的订阅</string>
     <string name="file_manager_save">保存</string>
+    <string name="file_manager_read_failed">无法读取文件：%1$s</string>
     <string name="file_manager_save_failed">保存失败：%1$s</string>
     <string name="file_manager_saved">已保存</string>
-    <string name="file_manager_edit_warning">手动编辑将绕过订阅管道。非法 YAML 会阻止保存。</string>
+    <string name="file_manager_edit_warning">保存前会校验 YAML。更新订阅时可能会覆盖手动编辑的内容。</string>
     <string name="settings_file_manager">文件管理</string>
     <string name="settings_file_manager_summary">浏览并编辑已导入订阅的文件</string>
 
@@ -576,7 +524,7 @@
     <string name="backup_connection_ok">连接成功</string>
     <string name="backup_done">备份完成</string>
     <string name="backup_not_found">服务器上没有找到备份</string>
-    <string name="backup_stop_proxy_first">请先停止代理再执行恢复</string>
+    <string name="backup_stop_proxy_first">请先停止 VPN，再备份或恢复。</string>
     <string name="backup_failed">操作失败: %1$s</string>
     <string name="backup_restore_confirm_title">恢复备份</string>
     <string name="backup_restore_confirm_summary">将覆盖本地订阅与设置，此操作不可撤销。</string>

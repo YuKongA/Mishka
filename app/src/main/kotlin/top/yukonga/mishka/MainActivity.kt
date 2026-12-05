@@ -28,6 +28,7 @@ import io.github.g00fy2.quickie.QRResult
 import io.github.g00fy2.quickie.ScanCustomCode
 import io.github.g00fy2.quickie.config.BarcodeFormat
 import io.github.g00fy2.quickie.config.ScannerConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.get
@@ -41,10 +42,10 @@ import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProxyServiceController
 import top.yukonga.mishka.platform.StorageKeys
 import top.yukonga.mishka.platform.WifiPolicyController
-import top.yukonga.mishka.service.RootHelper
 import top.yukonga.mishka.ui.theme.ThemeConfig
 import top.yukonga.mishka.ui.theme.readThemeConfig
 import top.yukonga.mishka.ui.theme.resolveIsDark
+import top.yukonga.mishka.util.describe
 import top.yukonga.mishka.viewmodel.AppProxyViewModel
 import top.yukonga.mishka.viewmodel.AutomationViewModel
 import top.yukonga.mishka.viewmodel.ConnectionViewModel
@@ -156,7 +157,16 @@ class MainActivity : ComponentActivity() {
         // 清理 processing/ 残留与孤儿订阅目录：经 ProfileProcessor 的进程级锁串行，
         // 避免擦掉后台 ProfileWorker 正在进行的更新写到 processing/ 的内容
         val profileProcessor: ProfileProcessor = get()
-        lifecycleScope.launch { profileProcessor.cleanupResidual() }
+        lifecycleScope.launch {
+            try {
+                profileProcessor.cleanupResidual()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = getString(R.string.error_cleanup_failed, e.describe())
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            }
+        }
         top.yukonga.mishka.ui.platform.IconDiskCache.init(this)
         serviceController = get()
         // VPN 授权走 Activity Result API：MainActivity 注册 launcher，由 ProxyServiceController 触发，
@@ -219,23 +229,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 异步检测 root 权限：先用缓存值，检测完成后更新 State 触发 recompose
-        val hasRootState = mutableStateOf(
-            storage.getString(StorageKeys.HAS_ROOT, "false") == "true"
-        )
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val hasRoot = RootHelper.hasRootAccess()
-            storage.putString(StorageKeys.HAS_ROOT, if (hasRoot) "true" else "false")
-            // ROOT 不可用时自动回退到 VPN 模式，防止卡在错误状态
-            if (!hasRoot) {
-                val current = storage.getString(StorageKeys.TUN_MODE, "vpn")
-                if (current == "root_tun" || current == "root_tproxy") {
-                    storage.putString(StorageKeys.TUN_MODE, "vpn")
-                }
-            }
-            hasRootState.value = hasRoot
-        }
-
         if (storage.getString(StorageKeys.HIDE_TASK_CARD, "false") == "true") {
             setExcludeFromRecents(true)
         }
@@ -272,7 +265,6 @@ class MainActivity : ComponentActivity() {
                 onRequestWifiPermission = { callback ->
                     requestWifiPolicyPermission(wifiPolicyController, callback)
                 },
-                hasRootPermission = hasRootState.value,
                 onPredictiveBackChange = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     { enabled ->
                         MishkaApplication.setEnableOnBackInvokedCallback(applicationInfo, enabled)
@@ -402,7 +394,7 @@ class MainActivity : ComponentActivity() {
         serviceController.verifyAndSyncState()
     }
 
-    // 主页的 /proc 采样与 /configs 轮询挂在 viewModelScope 上，不门控就会在后台一直跑
+    // 主页的进程指标采样与 /configs 轮询随界面可见性启停。
     override fun onStart() {
         super.onStart()
         homeViewModel.setUiVisible(true)

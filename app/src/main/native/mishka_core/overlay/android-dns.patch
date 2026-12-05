@@ -1,0 +1,218 @@
+--- a/component/resolver/resolver.go
++++ b/component/resolver/resolver.go
+@@ -5,6 +5,7 @@
+ 	"errors"
+ 	"fmt"
+ 	"net/netip"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/utils"
+@@ -104,6 +105,13 @@
+ 
+ // LookupIPv6WithResolver same as LookupIPv6, but with a resolver
+ func LookupIPv6WithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
++	if ip, err := netip.ParseAddr(host); err == nil {
++		ip = ip.Unmap()
++		if ip.Is6() {
++			return []netip.Addr{ip}, nil
++		}
++		return nil, ErrIPVersion
++	}
+ 	if DisableIPv6 {
+ 		return nil, ErrIPv6Disabled
+ 	}
+@@ -116,14 +124,6 @@
+ 		}
+ 	}
+ 
+-	if ip, err := netip.ParseAddr(host); err == nil {
+-		ip = ip.Unmap()
+-		if ip.Is6() {
+-			return []netip.Addr{ip}, nil
+-		}
+-		return nil, ErrIPVersion
+-	}
+-
+ 	if r != nil && r.Invalid() {
+ 		return r.LookupIPv6(ctx, host)
+ 	}
+@@ -153,6 +153,10 @@
+ 
+ // LookupIPWithResolver same as LookupIP, but with a resolver
+ func LookupIPWithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
++	if ip, err := netip.ParseAddr(host); err == nil {
++		ip = ip.Unmap()
++		return []netip.Addr{ip}, nil
++	}
+ 	if node, ok := DefaultHosts.Search(host, false); ok {
+ 		return node.IPs, nil
+ 	}
+@@ -166,11 +170,6 @@
+ 		return LookupIPv4WithResolver(ctx, host, r)
+ 	}
+ 
+-	if ip, err := netip.ParseAddr(host); err == nil {
+-		ip = ip.Unmap()
+-		return []netip.Addr{ip}, nil
+-	}
+-
+ 	return SystemResolver.LookupIP(ctx, host)
+ }
+ 
+@@ -230,18 +229,31 @@
+ 	return ResolveECHWithResolver(ctx, host, DefaultResolver)
+ }
+ 
++var configMu sync.Mutex
++
++// 网络回调可在 provider 初始化期间刷新 DNS；只有解析器的发布和刷新需要互斥。
++func WithConfigLock(f func()) {
++	configMu.Lock()
++	defer configMu.Unlock()
++	f()
++}
++
+ func ClearCache() {
++	configMu.Lock()
++	defer configMu.Unlock()
+ 	if DefaultResolver != nil {
+-		go DefaultResolver.ClearCache()
+-	}
+-	go SystemResolver.ClearCache() // SystemResolver unneeded check nil
++		DefaultResolver.ClearCache()
++	}
++	SystemResolver.ClearCache() // SystemResolver unneeded check nil
+ }
+ 
+ func ResetConnection() {
++	configMu.Lock()
++	defer configMu.Unlock()
+ 	if DefaultResolver != nil {
+-		go DefaultResolver.ResetConnection()
+-	}
+-	go SystemResolver.ResetConnection() // SystemResolver unneeded check nil
++		DefaultResolver.ResetConnection()
++	}
++	SystemResolver.ResetConnection() // SystemResolver unneeded check nil
+ }
+ 
+ func SortationAddr(ips []netip.Addr) (ipv4s, ipv6s []netip.Addr) {
+--- a/dns/client.go
++++ b/dns/client.go
+@@ -61,7 +61,7 @@
+ 		msg, _, err := dClient.ExchangeWithConn(m, dConn)
+ 
+ 		// Resolvers MUST resend queries over TCP if they receive a truncated UDP response (with TC=1 set)!
+-		if msg != nil && msg.Truncated && network == "udp" {
++		if ctx.Err() == nil && msg != nil && msg.Truncated && network == "udp" {
+ 			network = "tcp"
+ 			log.Debugln("[DNS] Truncated reply from %s:%s for %s over UDP, retrying over TCP", c.host, c.port, m.Question[0].String())
+ 			var tcpConn net.Conn
+--- a/dns/patch_android.go
++++ b/dns/patch_android.go
+@@ -4,9 +4,11 @@
+ 
+ import (
+ 	"github.com/metacubex/mihomo/component/resolver"
++	"sync"
+ )
+ 
+ var systemResolver []dnsClient
++var systemMu sync.RWMutex
+ 
+ func FlushCacheWithDefaultResolver() {
+ 	resolver.ClearCache()
+@@ -14,24 +16,27 @@
+ }
+ 
+ func UpdateSystemDNS(addr []string) {
+-	if len(addr) == 0 {
+-		systemResolver = nil
+-	}
+ 
+ 	ns := make([]NameServer, 0, len(addr))
+ 	for _, d := range addr {
+ 		ns = append(ns, NameServer{Addr: d})
+ 	}
+ 
+-	systemResolver = transform(ns, nil)
++	clients := transform(ns, nil)
++	systemMu.Lock()
++	systemResolver = clients
++	systemMu.Unlock()
+ }
+ 
+ func (c *systemClient) getDnsClients() ([]dnsClient, error) {
++	systemMu.RLock()
++	defer systemMu.RUnlock()
+ 	return systemResolver, nil
+ }
+ 
+ func (c *systemClient) ResetConnection() {
+-	for _, r := range systemResolver {
++	clients, _ := c.getDnsClients()
++	for _, r := range clients {
+ 		r.ResetConnection()
+ 	}
+ }
+--- a/dns/resolver.go
++++ b/dns/resolver.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"context"
+ 	"errors"
++	"mishka_core/embedctx"
+ 	"net/netip"
+ 	"time"
+ 
+@@ -156,8 +157,14 @@
+ 	continueFetch := false
+ 	defer func() {
+ 		if continueFetch || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
++			done, ok := embedctx.Enter()
++			if !ok {
++				return
++			}
++			session := embedctx.Current()
+ 			go func() {
+-				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
++				defer done()
++				ctx, cancel := context.WithTimeout(session, resolver.DefaultDNSTimeout)
+ 				defer cancel()
+ 				_, _ = r.exchangeWithoutCache(ctx, m) // ignore result, just for putMsgToCache
+ 			}()
+@@ -186,10 +193,19 @@
+ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
+ 	q := m.Question[0]
+ 
++	session := embedctx.Current()
+ 	retryNum := 0
+ 	retryMax := 3
+ 	fn := func() (result *D.Msg, err error) {
+-		ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout) // reset timeout in singleflight
++		done, ok := embedctx.Enter()
++		if !ok || session.Err() != nil {
++			if ok {
++				done()
++			}
++			return &D.Msg{MsgHdr: D.MsgHdr{Opcode: retryMax}}, context.Canceled
++		}
++		defer done()
++		ctx, cancel := context.WithTimeout(session, resolver.DefaultDNSTimeout)
+ 		defer cancel()
+ 		cache := false
+ 
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -102,7 +102,9 @@
+ 	updateSniffer(cfg.Sniffer)
+ 	updateHosts(cfg.Hosts)
+ 	updateGeneral(cfg.General, true)
+-	updateDNS(cfg.DNS, cfg.General.IPv6)
++	resolver.WithConfigLock(func() {
++		updateDNS(cfg.DNS, cfg.General.IPv6)
++	})
+ 	updateNTP(cfg.NTP) // initialize NTP after DNS because an NTP server may be a hostname.
+ 	updateListeners(cfg.General, cfg.Listeners, force)
+ 	updateTun(cfg.General) // tun should not care "force"

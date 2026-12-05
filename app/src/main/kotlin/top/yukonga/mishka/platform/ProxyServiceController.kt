@@ -13,11 +13,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import top.yukonga.mishka.R
-import top.yukonga.mishka.service.MishkaRootService
 import top.yukonga.mishka.service.MishkaTunService
+import top.yukonga.mishka.service.ProfileFileOps
 import top.yukonga.mishka.service.TransitionWakeLock
 import top.yukonga.mishka.service.TransitionWakeLock.releaseQuietly
-import java.io.File
 
 enum class ProxyState {
     Stopped,
@@ -27,16 +26,12 @@ enum class ProxyState {
     Error,
 }
 
-enum class TunMode { Vpn, RootTun, RootTproxy }
-
 data class ProxyServiceStatus(
     val state: ProxyState = ProxyState.Stopped,
     val secret: String = "",
     val externalController: String = "127.0.0.1:9090",
     val errorMessage: String = "",
-    val tunMode: TunMode = TunMode.Vpn,
     val startTime: Long = 0L,
-    val mihomoPid: Int = -1,
     // 发布方已自行 toast 过 errorMessage，UI 层不要重复提示
     val errorNotified: Boolean = false,
 )
@@ -57,7 +52,7 @@ sealed interface ExternalProxyOutcome {
     /** 重启只在运行中成立 —— 界面上的重启按钮同样只在运行中出现。 */
     data object NotRunning : ExternalProxyOutcome
     data object Busy : ExternalProxyOutcome
-    data object NoSubscription : ExternalProxyOutcome
+    data object StartRejected : ExternalProxyOutcome
     data class NeedVpnPermission(val subscriptionId: String) : ExternalProxyOutcome
 }
 
@@ -78,20 +73,21 @@ class ProxyServiceController(private val context: Context) {
     val status: StateFlow<ProxyServiceStatus> = ProxyServiceBridge.state
     val startupProgress: StateFlow<StartupProgress?> = ProxyServiceBridge.startupProgress
 
-    fun start(subscriptionId: String? = null) {
-        val id = resolveStartSubscriptionId(subscriptionId) ?: return
+    fun start(subscriptionId: String? = null): Boolean {
+        val id = resolveStartSubscriptionId(subscriptionId) ?: return false
         startValidated(id)
+        return true
     }
 
-    fun restart(subscriptionId: String? = null) {
-        val id = resolveStartSubscriptionId(subscriptionId) ?: return
+    fun restart(subscriptionId: String? = null): Boolean {
+        val id = resolveStartSubscriptionId(subscriptionId) ?: return false
         restartValidated(id)
+        return true
     }
 
     /** [id] 已过 [resolveStartSubscriptionId]，别再校验一次 —— 那是一次主线程磁盘 stat。 */
     private fun startValidated(id: String) {
-        val mode = getTunMode()
-        val intent = buildServiceIntent(mode, Op.Start).apply {
+        val intent = buildServiceIntent(MishkaTunService.ACTION_START).apply {
             putExtra(EXTRA_SUBSCRIPTION_ID, id)
         }
         val handoffToken = TransitionWakeLock.holdHandoff(context, intent)
@@ -103,14 +99,9 @@ class ProxyServiceController(private val context: Context) {
         }
     }
 
-    private fun restartValidated(id: String, onlyIfAlive: Boolean = false) {
-        // 优先读 bridge：代理运行中时它反映实际 Service；否则读 storage（用户最新选择）
-        val mode = activeModeOrStored()
-        val intent = buildServiceIntent(mode, Op.Restart).apply {
+    private fun restartValidated(id: String) {
+        val intent = buildServiceIntent(MishkaTunService.ACTION_RESTART).apply {
             putExtra(EXTRA_SUBSCRIPTION_ID, id)
-            if (onlyIfAlive && mode != TunMode.Vpn) {
-                putExtra(MishkaRootService.EXTRA_ONLY_IF_ALIVE, true)
-            }
         }
         val serviceRunning = ProxyServiceBridge.state.value.state.let {
             it == ProxyState.Running || it == ProxyState.Starting || it == ProxyState.Stopping
@@ -118,7 +109,6 @@ class ProxyServiceController(private val context: Context) {
         val handoffToken = TransitionWakeLock.holdHandoff(context, intent)
         try {
             // Service 已在当前进程前台运行时用 startService 避免施加新的 startForeground 窗口；
-            // 进程被杀后仅 ROOT mihomo 存活的场景下 Service 尚未启动，走 startForegroundService。
             if (serviceRunning) {
                 context.startService(intent)
             } else {
@@ -131,9 +121,7 @@ class ProxyServiceController(private val context: Context) {
     }
 
     fun stop() {
-        val mode = activeModeOrStored()
-        val intent = buildServiceIntent(mode, Op.Stop)
-        context.startService(intent)
+        context.startService(buildServiceIntent(MishkaTunService.ACTION_STOP))
     }
 
     /**
@@ -148,30 +136,25 @@ class ProxyServiceController(private val context: Context) {
         }
         val running = state == ProxyState.Running
         when (action) {
-            // 无条件发 STOP，不做「已经停了就跳过」的短路：ROOT 模式下 app 可能与仍在跑的 mihomo
-            // 进程失联（bridge 停在 Stopped），跳过等于把「停掉残留进程」这条能力静默拿掉
             ExternalProxyAction.Stop -> {
                 stop()
                 return ExternalProxyOutcome.Stopped
             }
 
-            // START 只认 bridge：真的没跑时它内部还要 attach 复用存活进程，这里提前判活会挡掉那条路径
             ExternalProxyAction.Start ->
                 if (running) return ExternalProxyOutcome.AlreadyRunning
 
             ExternalProxyAction.Toggle ->
-                if (running || rootProcessLikelyAlive()) {
+                if (running) {
                     stop()
                     return ExternalProxyOutcome.Stopped
                 }
 
             // 未运行不顺手拉起：界面上的重启按钮同样只在运行中出现，外部入口保持同一语义。
-            // ROOT 残留进程例外：app 进程死过一轮后 bridge 停在 Stopped 而 mihomo 仍在跑，
-            // 此时重启才是调用方要的，判 NotRunning 会让这个残留进程彻底无人处理
             ExternalProxyAction.Restart ->
-                if (!running && !rootProcessLikelyAlive()) return ExternalProxyOutcome.NotRunning
+                if (!running) return ExternalProxyOutcome.NotRunning
         }
-        val id = resolveStartSubscriptionId() ?: return ExternalProxyOutcome.NoSubscription
+        val id = resolveStartSubscriptionId() ?: return ExternalProxyOutcome.StartRejected
         if (!hasVpnPermission()) return ExternalProxyOutcome.NeedVpnPermission(id)
         if (action == ExternalProxyAction.Restart) {
             restartValidated(id)
@@ -179,21 +162,6 @@ class ProxyServiceController(private val context: Context) {
         }
         startValidated(id)
         return ExternalProxyOutcome.Started
-    }
-
-    /**
-     * ROOT 模式下 bridge 的 Stopped 不代表没在跑：app 进程被杀过时 root mihomo 仍在运行，bridge
-     * 回到 Stopped。只看 bridge 会让 TOGGLE 又拉起一次而不是关掉它。
-     *
-     * 判据与 [verifyAndSyncState] 的 attach 前置一致（同一 boot session + 持久化 PID 非空）：
-     * 设备重启会杀掉 root 进程，但 PID 字符串还留在 storage 里，只凭它非空会把重启后的首次
-     * TOGGLE 误判成「在跑」。真正的存活确认在 Service 的 attach 三重校验里，这里只做启发式。
-     */
-    private fun rootProcessLikelyAlive(): Boolean {
-        if (getTunMode() == TunMode.Vpn) return false
-        if (storage.getString(StorageKeys.SERVICE_WAS_RUNNING, "false") != "true") return false
-        if (storage.getString(StorageKeys.ROOT_MIHOMO_PID, "").isEmpty()) return false
-        return !BootSession.hasRebootedSince(context, storage)
     }
 
     /**
@@ -230,18 +198,7 @@ class ProxyServiceController(private val context: Context) {
                 pendingRestartJob = job
             }
 
-            ProxyState.Stopped -> {
-                // ROOT 模式下 app 进程被系统回收时 bridge 回到 Stopped，但 root mihomo 仍可能存活；
-                // 仅在 Service 端复核旧进程确仍存活时才重启，避免把已崩溃的代理静默拉起。
-                if (rootProcessLikelyAlive()) {
-                    val id = resolveStartSubscriptionId(subscriptionId) ?: return
-                    restartValidated(id, onlyIfAlive = true)
-                }
-            }
-
-            ProxyState.Error -> {
-                // 没有在跑的代理：下次启动自然读到新配置
-            }
+            ProxyState.Stopped, ProxyState.Error -> Unit
         }
     }
 
@@ -253,8 +210,7 @@ class ProxyServiceController(private val context: Context) {
     }
 
     /**
-     * 订阅内容刚被刷新后请求生效。mihomo 只在进程启动时读一次 config.yaml，embed mode 下又没有
-     * 热重载 API（`/configs`、`/restart` 全 404），重启进程是唯一手段。
+     * 订阅内容刷新后重建当前会话，让新提交的版本生效。
      *
      * active 判定收在这里而不是各调用方：前台手边是 DB、后台 Worker 只有 storage，两套判定源
      * 迟早会不一致。
@@ -263,31 +219,6 @@ class ProxyServiceController(private val context: Context) {
         if (storage.getString(StorageKeys.RESTART_AFTER_PROFILE_UPDATE, "true") != "true") return
         if (uuid != storage.getString(StorageKeys.ACTIVE_PROFILE_UUID, "")) return
         restartWhenReady(uuid)
-    }
-
-    /**
-     * app reopen 时对 ROOT 模式的重连入口（attach-only）：只尝试重连仍存活的 mihomo 进程，
-     * attach 失败时 Service 端不会回退到全新启动（与 [start] 语义不同）。用户未主动请求启动，
-     * 仅是打开了 app，因此进程若已不存在必须保持停止，而非自动跑起来。
-     */
-    fun reattachRoot() {
-        val mode = getTunMode()
-        if (mode != TunMode.RootTun && mode != TunMode.RootTproxy) return
-        val id = storage.getString(StorageKeys.ACTIVE_PROFILE_UUID, "").ifEmpty { null } ?: run {
-            storage.putString(StorageKeys.SERVICE_WAS_RUNNING, "false")
-            return
-        }
-        val intent = buildServiceIntent(mode, Op.Start).apply {
-            putExtra(EXTRA_SUBSCRIPTION_ID, id)
-            putExtra(MishkaRootService.EXTRA_ATTACH_ONLY, true)
-        }
-        val handoffToken = TransitionWakeLock.holdHandoff(context, intent)
-        try {
-            context.startForegroundService(intent)
-        } catch (t: Throwable) {
-            TransitionWakeLock.releaseHandoff(handoffToken)
-            throw t
-        }
     }
 
     /**
@@ -300,28 +231,22 @@ class ProxyServiceController(private val context: Context) {
 
         val msg = noActiveProfileMessage()
         showToast(msg, long = true)
-        val mode = activeModeOrStored()
         val wasRunning = ProxyServiceBridge.state.value.state == ProxyState.Running
         ProxyServiceBridge.updateState(
             ProxyServiceStatus(
                 state = ProxyState.Error,
                 errorMessage = msg,
-                tunMode = mode,
                 errorNotified = true,
             )
         )
         if (wasRunning) {
-            context.startService(buildServiceIntent(mode, Op.Stop))
+            stop()
         }
         // 防止 Boot/升级路径在订阅缺失下被 BootReceiver 反复触发
         storage.putString(StorageKeys.SERVICE_WAS_RUNNING, "false")
         return null
     }
 
-    /**
-     * 纯校验版：active 订阅存在且 config.yaml 已落盘时返回其 uuid，否则 null。无任何副作用，
-     * 供自动连接这类「不该因缺订阅打断用户」的静默路径使用。
-     */
     /** 是否还有可启动的 active 订阅。无副作用，供「删光后该停还是该重启」这类决策使用。 */
     fun hasStartableSubscription(): Boolean = startableSubscriptionId() != null
 
@@ -329,54 +254,14 @@ class ProxyServiceController(private val context: Context) {
         val effective = subscriptionId
             ?: storage.getString(StorageKeys.ACTIVE_PROFILE_UUID, "").ifEmpty { null }
             ?: return null
-        val config = File(context.filesDir, "mihomo/imported/$effective/config.yaml")
-        return effective.takeIf { config.isFile && config.length() > 0 }
+        return effective.takeIf { ProfileFileOps.hasValidConfig(context, it) }
     }
 
     private fun noActiveProfileMessage(): String =
         context.getString(R.string.error_no_active_profile)
 
-    /**
-     * 解析当前应该操作的 TunMode：
-     * - 代理正在 Running/Starting/Stopping 时，用 bridge 的 tunMode（对应实际在跑的 Service）
-     * - 否则用 storage 里的当前选择（用户可能刚改但还没启动）
-     */
-    private fun activeModeOrStored(): TunMode {
-        val bridge = ProxyServiceBridge.state.value
-        return if (bridge.state != ProxyState.Stopped && bridge.state != ProxyState.Error) {
-            bridge.tunMode
-        } else {
-            getTunMode()
-        }
-    }
-
-    private enum class Op { Start, Restart, Stop }
-
-    /**
-     * 组装指向目标 Service 的 Intent。ROOT_TUN / ROOT_TPROXY 共用 MishkaRootService，
-     * 通过 EXTRA_SUBMODE 区分内部分支。
-     *
-     * 类与 action / extra 一律取符号而非字面量：重命名时字面量不会编译报错，故障表现是
-     * 「attach-only 静默退化成全新启动」——正好是最不该发生的那件事。
-     */
-    private fun buildServiceIntent(mode: TunMode, op: Op): Intent = when (mode) {
-        TunMode.Vpn -> Intent(context, MishkaTunService::class.java).setAction(
-            when (op) {
-                Op.Start -> MishkaTunService.ACTION_START
-                Op.Restart -> MishkaTunService.ACTION_RESTART
-                Op.Stop -> MishkaTunService.ACTION_STOP
-            }
-        )
-
-        TunMode.RootTun, TunMode.RootTproxy -> Intent(context, MishkaRootService::class.java).apply {
-            action = when (op) {
-                Op.Start -> MishkaRootService.ACTION_START
-                Op.Restart -> MishkaRootService.ACTION_RESTART
-                Op.Stop -> MishkaRootService.ACTION_STOP
-            }
-            MishkaRootService.submodeExtra(mode)?.let { putExtra(MishkaRootService.EXTRA_SUBMODE, it) }
-        }
-    }
+    private fun buildServiceIntent(action: String): Intent =
+        Intent(context, MishkaTunService::class.java).setAction(action)
 
     // 由宿主 Activity（MainActivity）在 onCreate 注册后注入，替代已弃用的 startActivityForResult
     private var vpnPermissionLauncher: ActivityResultLauncher<Intent>? = null
@@ -386,27 +271,12 @@ class ProxyServiceController(private val context: Context) {
     }
 
     fun requestVpnPermission() {
-        if (getTunMode() != TunMode.Vpn) return
         // prepare 返回 null 表示已授权，无需弹窗
         val intent = VpnService.prepare(context) ?: return
         vpnPermissionLauncher?.launch(intent)
     }
 
-    fun hasVpnPermission(): Boolean {
-        return getTunMode() != TunMode.Vpn || VpnService.prepare(context) == null
-    }
-
-    fun hasRootPermission(): Boolean {
-        return storage.getString(StorageKeys.HAS_ROOT, "false") == "true"
-    }
-
-    fun getTunMode(): TunMode {
-        return when (storage.getString(StorageKeys.TUN_MODE, "vpn")) {
-            "root_tun" -> TunMode.RootTun
-            "root_tproxy" -> TunMode.RootTproxy
-            else -> TunMode.Vpn
-        }
-    }
+    fun hasVpnPermission(): Boolean = VpnService.prepare(context) == null
 
     fun verifyAndSyncState() {
         // 「打开应用时自动连接」是每次冷启动一次的意图：controller 由 Koin 以 single 提供，
@@ -418,12 +288,8 @@ class ProxyServiceController(private val context: Context) {
         val wasRunning = storage.getString(StorageKeys.SERVICE_WAS_RUNNING, "false") == "true"
         val bridgeState = ProxyServiceBridge.state.value.state
 
-        // bridge 认为在运行，但 VPN 权限已丢失（被其他 VPN 顶替），纠正状态
+        // 服务独占代次和状态，VPN 授权被收回时由 onRevoke 排空会话后发布终态。
         if (bridgeState == ProxyState.Running || bridgeState == ProxyState.Starting) {
-            if (getTunMode() == TunMode.Vpn && !hasVpnPermission()) {
-                storage.putString(StorageKeys.SERVICE_WAS_RUNNING, "false")
-                ProxyServiceBridge.markStopped(activeModeOrStored())
-            }
             return
         }
 
@@ -433,30 +299,7 @@ class ProxyServiceController(private val context: Context) {
             return
         }
 
-        val currentMode = getTunMode()
-        // ROOT 模式：app 被杀但设备未重启时，mihomo root 进程仍存活，重新打开 app 时尝试
-        // attach-only 重连（绝不全新启动）。但设备重启会杀死 root 进程，此时持久化的 PID 已
-        // 过期——仅凭"PID 字符串非空"会误判为"进程仍活"而自动全新启动（用户未开启开机自启
-        // 却看到代理自动跑起来的根源）。重启识别见 [BootSession]。
-        if (wasRunning && (currentMode == TunMode.RootTun || currentMode == TunMode.RootTproxy)) {
-            val hasPid = storage.getString(StorageKeys.ROOT_MIHOMO_PID, "").isNotEmpty()
-            val rebooted = BootSession.hasRebootedSince(context, storage)
-            if (hasPid && !rebooted) {
-                // 同一 boot session 内且有持久化 PID：可能仍存活，交给 Service 做三重存活校验重连。
-                // 自动连接开启时改走 start()——它同样先尝试 attach 复用存活进程，区别只在 attach
-                // 不成时允许全新启动，而用户已表达「打开应用就要连上」的意图
-                if (autoConnect) launchAutoConnect() else reattachRoot()
-                return
-            }
-            // 设备已重启 / 无 PID 可重连：清掉过期状态，保持停止
-            storage.putString(StorageKeys.SERVICE_WAS_RUNNING, "false")
-            storage.putString(StorageKeys.ROOT_MIHOMO_PID, "")
-            BootSession.clear(storage)
-            if (autoConnect) launchAutoConnect()
-            return
-        }
-
-        if (wasRunning && currentMode == TunMode.Vpn) {
+        if (wasRunning) {
             storage.putString(StorageKeys.SERVICE_WAS_RUNNING, "false")
         }
         if (autoConnect) launchAutoConnect()
@@ -468,7 +311,7 @@ class ProxyServiceController(private val context: Context) {
      */
     private fun launchAutoConnect() {
         val id = startableSubscriptionId() ?: return
-        if (getTunMode() == TunMode.Vpn && !hasVpnPermission()) {
+        if (!hasVpnPermission()) {
             requestVpnPermission()
             return
         }

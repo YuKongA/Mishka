@@ -8,6 +8,7 @@ import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,6 +22,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import top.yukonga.mishka.data.database.AppDatabase
 import top.yukonga.mishka.data.database.ImportedDao
 import top.yukonga.mishka.data.database.ImportedEntity
@@ -37,6 +39,7 @@ import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProfileFileManager
 import top.yukonga.mishka.platform.ProxyServiceBridge
 import top.yukonga.mishka.platform.StorageKeys
+import java.io.IOException
 import kotlin.time.Clock
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -61,7 +64,7 @@ class SubscriptionRepositoryImpl(
     private val pendingDao: PendingDao,
     private val selectionDao: SelectionDao,
     private val storage: PlatformStorage,
-    private val fileManager: ProfileFileManager? = null,
+    private val fileManager: ProfileFileManager,
     private val scope: CoroutineScope,
     private val database: AppDatabase,
 ) : SubscriptionRepository {
@@ -120,7 +123,7 @@ class SubscriptionRepositoryImpl(
         }
     }
 
-    /** 暴露给 ProfileProcessor 用的 profileLock —— DB 快照与 commit 期间持有。 */
+    /** 串行发布订阅文件与 Room 数据；VPN 在同一把锁下读取已发布版本。 */
     suspend fun <T> withProfileLock(block: suspend () -> T): T = profileLock.withLock { block() }
 
     suspend fun queryPending(uuid: String): PendingEntity? = pendingDao.queryByUUID(uuid)
@@ -139,6 +142,7 @@ class SubscriptionRepositoryImpl(
         interval: Long,
         userAgent: String,
         ageSecretKey: String,
+        fileContent: String?,
     ): Subscription = profileLock.withLock {
         val uuid = Uuid.random().toString()
         val trimmedUA = userAgent.trim()
@@ -155,6 +159,12 @@ class SubscriptionRepositoryImpl(
             interval = interval,
             createdAt = Clock.System.now().toEpochMilliseconds(),
         )
+        if (fileContent != null) {
+            require(type == ProfileType.File) { "Only file profiles can have draft content" }
+            // Publish the Room row only once the draft exists. Startup cleanup handles a crash
+            // before publication, and backup takes this same lock while collecting rows and files.
+            withContext(Dispatchers.IO) { fileManager.savePendingConfig(uuid, fileContent) }
+        }
         pendingDao.insert(pending)
 
         Subscription(
@@ -253,15 +263,18 @@ class SubscriptionRepositoryImpl(
             createdAt = existingImported?.createdAt ?: pending.createdAt,
         )
 
-        if (existingImported != null) {
-            importedDao.update(imported)
-        } else {
-            importedDao.insert(imported)
+        val activate = database.withWriteTransaction {
+            if (existingImported != null) {
+                importedDao.update(imported)
+            } else {
+                importedDao.insert(imported)
+            }
+            pendingDao.remove(uuid)
+            importedDao.count() == 1
         }
-        pendingDao.remove(uuid)
 
         // 首个导入自动激活
-        if (importedDao.count() == 1) {
+        if (activate) {
             _activeUuid.value = uuid
             storage.putString(StorageKeys.ACTIVE_PROFILE_UUID, uuid)
         }
@@ -272,7 +285,8 @@ class SubscriptionRepositoryImpl(
     /**
      * 放弃编辑，丢弃 Pending。
      */
-    override suspend fun release(uuid: String) = profileLock.withLock {
+    override suspend fun release(uuid: String) = withProfileFiles {
+        fileManager.releasePending(uuid)
         pendingDao.remove(uuid)
     }
 
@@ -313,18 +327,25 @@ class SubscriptionRepositoryImpl(
         }
     }
 
-    /** DB 里现存的全部订阅 uuid（imported + pending），供启动时反扫孤儿目录。 */
-    suspend fun knownUuids(): Set<String> = profileLock.withLock {
-        (importedDao.queryAllUUIDs() + pendingDao.queryAllUUIDs()).toSet()
+    /** Called with the process lock held so neither an import nor a new draft can race the scan. */
+    suspend fun cleanupOrphanDirs(): List<String> = profileLock.withLock {
+        fileManager.deleteOrphanDirs((importedDao.queryAllUUIDs() + pendingDao.queryAllUUIDs()).toSet())
     }
 
     /**
      * Service 冷启动时不能依赖 subscriptions StateFlow 已完成首轮收集；直接从 DB 读出
      * 当前生效字段，保证开机自启也能带上脚本覆写。
      */
-    suspend fun loadRuntimeSubscription(uuid: String): Subscription? = withProfileLock {
-        val imported = importedDao.queryByUUID(uuid) ?: return@withProfileLock null
-        Subscription(
+    suspend fun loadRuntimeSubscription(uuid: String): Subscription? = withProfileLock { readRuntimeSubscription(uuid) }
+
+    internal suspend fun <T> withRuntimeSubscription(uuid: String, block: suspend (Subscription) -> T): T = withProfileLock {
+        val subscription = requireNotNull(readRuntimeSubscription(uuid)) { "Profile $uuid not found" }
+        block(subscription)
+    }
+
+    private suspend fun readRuntimeSubscription(uuid: String): Subscription? {
+        val imported = importedDao.queryByUUID(uuid) ?: return null
+        return Subscription(
             id = uuid,
             name = imported.name,
             type = imported.type,
@@ -404,14 +425,28 @@ class SubscriptionRepositoryImpl(
     /**
      * 删除订阅（同时清除 Imported、Pending、Selection）。
      */
-    override suspend fun delete(uuid: String) = profileLock.withLock {
+    override suspend fun delete(uuid: String) = withProfileFiles {
         val wasActive = _activeUuid.value == uuid
-        importedDao.remove(uuid)
-        pendingDao.remove(uuid)
-        selectionDao.removeByUUID(uuid)
+        database.withWriteTransaction {
+            importedDao.remove(uuid)
+            pendingDao.remove(uuid)
+            selectionDao.removeByUUID(uuid)
+        }
         if (wasActive) {
             val remaining = importedDao.queryAllUUIDs()
             setActive(remaining.firstOrNull() ?: "")
+        }
+        // Room 是所有权来源。中途退出时，启动清理会回收未删除的目录。
+        try {
+            fileManager.deleteDirs(uuid)
+        } catch (e: IOException) {
+            Log.w("SubscriptionRepository", "Could not remove files for deleted profile $uuid", e)
+        }
+    }
+
+    private suspend fun withProfileFiles(block: suspend () -> Unit) = withContext(Dispatchers.IO) {
+        ProfileProcessor.withProcessLock {
+            profileLock.withLock { withContext(NonCancellable) { block() } }
         }
     }
 
@@ -481,8 +516,8 @@ class SubscriptionRepositoryImpl(
             total = liveInfo?.Total ?: imported.total,
             expire = liveInfo?.Expire ?: imported.expire,
             // 无草稿就不去 stat pending/ —— 该目录只随 pending 行一同创建
-            updatedAt = (if (pending != null) fileManager?.getDirectoryLastModified(imported.uuid, pending = true) else null)
-                ?: fileManager?.getDirectoryLastModified(imported.uuid, pending = false)
+            updatedAt = (if (pending != null) fileManager.getDirectoryLastModified(imported.uuid, pending = true) else null)
+                ?: fileManager.getDirectoryLastModified(imported.uuid, pending = false)
                 ?: imported.createdAt,
             isActive = imported.uuid == activeId,
             imported = true,

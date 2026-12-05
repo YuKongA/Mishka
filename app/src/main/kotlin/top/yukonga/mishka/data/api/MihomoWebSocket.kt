@@ -19,7 +19,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.Json
 import top.yukonga.mishka.domain.model.ConnectionsResponse
 import top.yukonga.mishka.domain.model.LogMessage
-import top.yukonga.mishka.domain.model.MemoryData
 import top.yukonga.mishka.domain.model.TrafficData
 
 class MihomoWebSocket(
@@ -61,10 +60,6 @@ class MihomoWebSocket(
     fun logsFlow(level: String = "info"): Flow<LogMessage> = webSocketFlow(
         apiClient.getWebSocketUrl("/logs?level=$level"),
     ) { text -> json.decodeFromString<LogMessage>(text) }
-
-    fun memoryFlow(): Flow<MemoryData> = webSocketFlow(
-        apiClient.getWebSocketUrl("/memory"),
-    ) { text -> json.decodeFromString<MemoryData>(text) }
 
     fun connectionsFlow(): Flow<ConnectionsResponse> = webSocketFlow(
         apiClient.getWebSocketUrl("/connections"),

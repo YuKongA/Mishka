@@ -23,7 +23,7 @@ data class OverrideSpec(
     val path: String,
 )
 
-data class OverrideReplacement(val id: String, val format: OverrideFormat, val relativePath: String)
+data class OverrideReplacement(val id: String, val format: OverrideFormat, val content: String?)
 
 /** 覆写元数据与内容文件，均放在 files/mihomo/overrides/。 */
 class OverrideProfileStore(
@@ -37,7 +37,10 @@ class OverrideProfileStore(
 
     fun all(): List<OverrideProfile> = _profiles.value
     fun find(id: String): OverrideProfile? = all().firstOrNull { it.id == id }
-    fun contentPath(profile: OverrideProfile): String = "$DIRECTORY/${profile.fileName}"
+    fun contentPath(profile: OverrideProfile): String {
+        require(profile.id.matches(OVERRIDE_ID)) { "Invalid override ID" }
+        return "$DIRECTORY/${profile.fileName}"
+    }
     fun readContent(profile: OverrideProfile): String = fileManager.readMihomoFile(contentPath(profile)).orEmpty()
 
     suspend fun save(profile: OverrideProfile, content: String? = null) {
@@ -70,20 +73,6 @@ class OverrideProfileStore(
         }
     }
 
-    fun specs(ids: List<String>, replacement: OverrideReplacement? = null): List<OverrideSpec> = ids.mapNotNull { id ->
-        find(id)?.let { profile ->
-            if (replacement?.id == id) {
-                OverrideSpec(
-                    profile.name,
-                    replacement.format.extension,
-                    File(fileManager.getMihomoWorkDir(), replacement.relativePath).path
-                )
-            } else {
-                OverrideSpec(profile.name, profile.format.extension, File(fileManager.getMihomoWorkDir(), contentPath(profile)).path)
-            }
-        }
-    }
-
     fun encodeList(): String = json.encodeToString(OverrideListFile.serializer(), OverrideListFile(all()))
 
     private fun readList(): List<OverrideProfile> {
@@ -102,6 +91,7 @@ class OverrideProfileStore(
     }
 
     companion object {
+        private val OVERRIDE_ID = Regex("[0-9a-fA-F]{32}")
         const val DIRECTORY = "overrides"
         const val LIST_FILE = "overrides_list.json"
         private const val TAG = "OverrideProfileStore"

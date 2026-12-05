@@ -2,11 +2,14 @@ package top.yukonga.mishka.domain.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.UnknownHostException
 
 /**
- * mihomo 配置覆写模型。字段按 mihomo `RawConfig` json tag 命名，
- * 通过 `--override-json <path>` 参数传给 mihomo，在 yaml.Unmarshal 之后、
- * ParseRawConfig 之前经 `json.NewDecoder(...).Decode(rawCfg)` 注入。
+ * 用户覆写按 mihomo RawConfig 的 JSON 字段命名；会话启动时再叠加 VPN 平台约束。
  *
  * 序列化时 null 字段不应输出，mihomo decode 跳过未提及字段即保留 RawConfig 原值。
  *
@@ -17,10 +20,7 @@ import kotlinx.serialization.Serializable
 data class ConfigurationOverride(
     @SerialName("port") val httpPort: Int? = null,
     @SerialName("socks-port") val socksPort: Int? = null,
-    @SerialName("redir-port") val redirPort: Int? = null,
-    @SerialName("tproxy-port") val tproxyPort: Int? = null,
     @SerialName("mixed-port") val mixedPort: Int? = null,
-    @SerialName("routing-mark") val routingMark: Int? = null,
     @SerialName("allow-lan") val allowLan: Boolean? = null,
     @SerialName("ipv6") val ipv6: Boolean? = null,
     @SerialName("bind-address") val bindAddress: String? = null,
@@ -41,7 +41,6 @@ data class ConfigurationOverride(
 @Serializable
 data class DnsOverride(
     @SerialName("enable") val enable: Boolean? = null,
-    @SerialName("listen") val listen: String? = null,
     @SerialName("ipv6") val ipv6: Boolean? = null,
     @SerialName("prefer-h3") val preferH3: Boolean? = null,
     @SerialName("use-hosts") val useHosts: Boolean? = null,
@@ -62,28 +61,14 @@ data class SnifferOverride(
     @SerialName("skip-domain") val skipDomain: List<String>? = null,
 )
 
-/**
- * RawTun 覆写。不含 `inet4-address`（mihomo config.go:278 字段被注释），
- * VPN 模式 TUN v4 地址由 VpnService 分配，ROOT 模式 mihomo 用默认值。
- */
 @Serializable
 data class TunOverride(
-    @SerialName("enable") val enable: Boolean? = null,
-    @SerialName("device") val device: String? = null,
     @SerialName("stack") val stack: String? = null,
-    @SerialName("file-descriptor") val fileDescriptor: Int? = null,
     @SerialName("auto-route") val autoRoute: Boolean? = null,
     @SerialName("auto-detect-interface") val autoDetectInterface: Boolean? = null,
-    @SerialName("route-exclude-address") val routeExcludeAddress: List<String>? = null,
     @SerialName("inet6-address") val inet6Address: List<String>? = null,
     @SerialName("dns-hijack") val dnsHijack: List<String>? = null,
-    @SerialName("include-package") val includePackage: List<String>? = null,
-    @SerialName("exclude-package") val excludePackage: List<String>? = null,
-    @SerialName("iproute2-table-index") val iproute2TableIndex: Int? = null,
-    @SerialName("iproute2-rule-index") val iproute2RuleIndex: Int? = null,
     @SerialName("mtu") val mtu: Int? = null,
-    @SerialName("gso") val gso: Boolean? = null,
-    @SerialName("gso-max-size") val gsoMaxSize: Int? = null,
 )
 
 @Serializable
@@ -92,13 +77,47 @@ data class ProfileOverride(
     @SerialName("store-fake-ip") val storeFakeIp: Boolean? = null,
 )
 
-/**
- * 解析用户的 external-controller 设置：trim、空字符串视为未设置、默认 `127.0.0.1:9090`，
- * 并把监听地址 `0.0.0.0` 替换为客户端可连的 `127.0.0.1`。
- */
+internal const val DEFAULT_CONTROLLER = "127.0.0.1:9090"
+
+internal fun parseLoopbackController(value: String): String? {
+    val address = value.trim()
+    val uri = try {
+        URI("//$address").parseServerAuthority()
+    } catch (_: URISyntaxException) {
+        return null
+    }
+    if (uri.rawAuthority != address || uri.rawUserInfo != null || uri.port !in 1..65535 ||
+        address.substringAfterLast(':').any { it !in '0'..'9' }
+    ) return null
+
+    val host = uri.host ?: return null
+    val numeric = when {
+        host.equals("localhost", ignoreCase = true) -> "127.0.0.1"
+        host.startsWith("127.") -> {
+            val octets = host.split('.')
+            if (octets.size != 4 || octets.any { octet ->
+                    val n = octet.toIntOrNull()
+                    n == null || n !in 0..255 || n.toString() != octet
+                }) return null
+            host
+        }
+        host.startsWith('[') && '%' !in host -> {
+            // URI 已验证方括号内是 IPv6 字面量；不能对订阅或用户提供的主机名做 DNS 查询。
+            val ip = try {
+                InetAddress.getByName(host)
+            } catch (_: UnknownHostException) {
+                return null
+            }
+            if (!ip.isLoopbackAddress) return null
+            if (ip is Inet6Address) "[::1]" else ip.hostAddress ?: return null
+        }
+        else -> return null
+    }
+    return "$numeric:${uri.port}"
+}
+
 fun ConfigurationOverride.resolveExternalController(): String =
-    (externalController?.trim()?.takeIf { it.isNotEmpty() } ?: "127.0.0.1:9090")
-        .replace("0.0.0.0", "127.0.0.1")
+    externalController?.let(::parseLoopbackController) ?: DEFAULT_CONTROLLER
 
 /**
  * 解析用户的 secret：trim、空字符串视为未设置（让调用方 fallback 到 random 生成值）。

@@ -1,19 +1,12 @@
 package main
 
-/*
-#include <stdlib.h>
-*/
-import "C"
-
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/metacubex/mihomo/component/age"
-	"github.com/metacubex/mihomo/config"
 
 	"mishka_core/overrides"
 )
@@ -32,9 +25,16 @@ func decryptConfig(configBytes []byte, ageSecretKey string) ([]byte, error) {
 }
 
 func applyTransformFile(configBytes []byte, transformPath, ageSecretKey string) ([]byte, error) {
+	dir := filepath.Dir(transformPath)
 	transform, err := overrides.LoadTransform(transformPath)
 	if err != nil {
 		return nil, err
+	}
+	for i, spec := range transform.Overrides {
+		expected := filepath.Join(dir, fmt.Sprintf("script-%d", i))
+		if spec.Path != expected {
+			return nil, fmt.Errorf("override %d outside request snapshot", i)
+		}
 	}
 	plain, err := decryptConfig(configBytes, ageSecretKey)
 	if err != nil {
@@ -52,37 +52,8 @@ func readTransformedConfig(workDir, transformPath, ageSecretKey string) ([]byte,
 	if transformPath == "" {
 		return decryptConfig(raw, ageSecretKey)
 	}
+	if transformPath != filepath.Join(workDir, ".mishka", "transform.json") {
+		return nil, fmt.Errorf("transform outside request snapshot")
+	}
 	return applyTransformFile(raw, transformPath, ageSecretKey)
-}
-
-type transformCheck struct {
-	Valid bool `json:"valid"`
-}
-
-// 与运行时同一套变换与解析流程：保存改动前先在应用内跑一遍，失败时不去重启代理。
-//
-//export mishkaValidateTransform
-func mishkaValidateTransform(cWorkDir, cTransform, cKey *C.char) *C.char {
-	return guardString(func() string {
-		workDir := C.GoString(cWorkDir)
-		// provider 校验同样需要订阅密钥，调用方的 processLock 保证全局密钥串行使用。
-		age.SetGlobalSecretKeys(C.GoString(cKey))
-		defer age.SetGlobalSecretKeys()
-		out, err := readTransformedConfig(workDir, C.GoString(cTransform), C.GoString(cKey))
-		if err != nil {
-			return "error: " + err.Error()
-		}
-		rawCfg, err := config.UnmarshalRawConfig(out)
-		if err != nil {
-			return "error: unmarshal config: " + err.Error()
-		}
-		patchProvidersPath(rawCfg, workDir)
-		cfg, err := config.ParseRawConfig(rawCfg)
-		if err != nil {
-			return "error: validate config: " + err.Error()
-		}
-		destroyProviders(cfg)
-		data, _ := json.Marshal(transformCheck{Valid: true})
-		return string(data)
-	})
 }

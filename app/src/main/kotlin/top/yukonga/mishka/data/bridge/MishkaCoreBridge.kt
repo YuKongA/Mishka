@@ -1,6 +1,8 @@
 package top.yukonga.mishka.data.bridge
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -10,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import top.yukonga.mishka.platform.PhysicalNetwork
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -34,9 +37,6 @@ data class CoreFetchResult(
     val fileName: String = "",
 )
 
-@Serializable
-private data class TransformCheck(val valid: Boolean = false)
-
 class MishkaCoreError(message: String) : RuntimeException(message)
 
 object MishkaCoreBridge {
@@ -54,14 +54,19 @@ object MishkaCoreBridge {
         nativeCoreInit(homeDir, userAgent)
     }
 
-    fun updateSystemDns(servers: List<String>) {
-        val result = nativeUpdateSystemDns(servers.joinToString(","))
+    fun updateSystemDns(network: PhysicalNetwork) {
+        val result = nativeUpdateSystemDns(network.handle, network.servers.joinToString(","))
             ?: throw MishkaCoreError("native returned empty system DNS result")
         if (result.startsWith("error:")) throw MishkaCoreError(result.removePrefix("error:").trim())
         if (result != "ok") throw MishkaCoreError("invalid system DNS result: $result")
     }
 
-    suspend fun fetchAndValid(
+    internal fun mergeSubscriptionInfo(seed: String, destination: String) {
+        val result = nativeMergeSubscriptionInfo(seed, destination)
+        if (result != "ok") throw MishkaCoreError(result?.removePrefix("error: ") ?: "Could not merge provider quota")
+    }
+
+    internal suspend fun fetchAndValid(
         workDir: String,
         url: String,
         force: Boolean,
@@ -72,10 +77,11 @@ object MishkaCoreBridge {
     ): CoreFetchResult = coroutineScope {
         val token = tokenSeq.getAndIncrement()
         val nativeDone = AtomicBoolean(false)
+        nativePrepareFetch(token)
         // 取消钩子必须**先于**阻塞调用挂上：JNI 调用不响应协程取消，等 withContext 抛
         // CancellationException 时 Go 侧 defer 已清空 cancelRegistry，那时再调就是 no-op。
         // 这条 watcher 在被取消的瞬间就让 Go ctx 进入 Done，native 随即带错返回。
-        val canceller = launch {
+        val canceller = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
@@ -84,8 +90,8 @@ object MishkaCoreBridge {
         }
         val pollerJob = launchProgressPoller(this, token, onProgress)
         try {
-            val raw = withContext(Dispatchers.IO) {
-                // age 全局密钥进程级共享：fetchAndValid 由 processLock 串行，fetch 前设置、后清空。
+            // Always enter native, even after cancellation: this consumes the pre-registered token.
+            val raw = withContext(NonCancellable + Dispatchers.IO) {
                 nativeSetAgeSecretKey(ageSecretKey)
                 try {
                     nativeFetchAndValid(workDir, url, force, httpProxy, userAgent, token)
@@ -128,32 +134,17 @@ object MishkaCoreBridge {
             .getOrElse { throw MishkaCoreError("invalid native payload: $raw") }
     }
 
-    /** 按运行时同一条解密、脚本、Parse 链路校验变换，保存失败时不污染覆写文件。 */
-    fun validateTransform(workDir: java.io.File, transform: java.io.File, ageSecretKey: String) {
-        val raw = nativeValidateTransform(workDir.path, transform.path, ageSecretKey)
-        val result = interpretTransformResult(raw)
-        check(result.valid) { "native transform validation returned invalid result" }
-    }
-
-    private fun interpretTransformResult(raw: String?): TransformCheck {
-        if (raw.isNullOrEmpty()) throw MishkaCoreError("native returned empty result")
-        if (raw.startsWith("error:")) throw MishkaCoreError(raw.removePrefix("error:").trim())
-        return runCatching { json.decodeFromString(TransformCheck.serializer(), raw) }
-            .getOrElse { throw MishkaCoreError("invalid native payload: $raw") }
-    }
+    @JvmStatic
+    private external fun nativeMergeSubscriptionInfo(seed: String, destination: String): String?
 
     @JvmStatic
-    private external fun nativeValidateTransform(
-        workDir: String,
-        transform: String,
-        secretKey: String,
-    ): String?
+    private external fun nativePrepareFetch(token: Int)
 
     @JvmStatic
     private external fun nativeCoreInit(homeDir: String, userAgent: String)
 
     @JvmStatic
-    private external fun nativeUpdateSystemDns(servers: String): String?
+    private external fun nativeUpdateSystemDns(networkHandle: Long, servers: String): String?
 
     @JvmStatic
     private external fun nativeFetchAndValid(

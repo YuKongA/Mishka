@@ -44,8 +44,6 @@ class NetworkSettingsViewModel(
 data class NetworkSettingsUiState(
     val httpPort: Int? = null,
     val socksPort: Int? = null,
-    val redirPort: Int? = null,
-    val tproxyPort: Int? = null,
     val mixedPort: Int? = null,
     val allowLan: Boolean? = null,
     val ipv6: Boolean? = null,
@@ -57,8 +55,6 @@ data class NetworkSettingsUiState(
 private fun ConfigurationOverride.toNetworkUi() = NetworkSettingsUiState(
     httpPort = httpPort,
     socksPort = socksPort,
-    redirPort = redirPort,
-    tproxyPort = tproxyPort,
     mixedPort = mixedPort,
     allowLan = allowLan,
     ipv6 = ipv6,

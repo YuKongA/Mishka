@@ -42,7 +42,6 @@ import top.yukonga.mishka.ui.util.sheetContentSafePadding
 import top.yukonga.mishka.ui.util.sheetHeightTransition
 import top.yukonga.mishka.util.FormatUtils
 import top.yukonga.mishka.util.formatIsoTimeRelative
-import top.yukonga.mishka.viewmodel.MemorySnapshot
 import top.yukonga.mishka.viewmodel.ProviderTrafficInfo
 import top.yukonga.mishka.viewmodel.SystemInfoSnapshot
 import top.yukonga.miuix.kmp.basic.Card
@@ -61,19 +60,17 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 import kotlin.time.Instant
 
-/** 「概览」分组第二行：本机 IP / 网卡 + 系统占用；标题由 [overviewCardsSection] 的第一行统一给出 */
+/** 「概览」分组第二行：VPN 网卡与应用进程开销。 */
 fun LazyListScope.systemCardsSection(
-    memory: MemorySnapshot = MemorySnapshot(),
     systemInfo: SystemInfoSnapshot = SystemInfoSnapshot(),
 ) {
     item(key = "system_cards") {
-        SystemCardsContent(memory = memory, systemInfo = systemInfo)
+        SystemCardsContent(systemInfo = systemInfo)
     }
 }
 
 @Composable
 internal fun SystemCardsContent(
-    memory: MemorySnapshot = MemorySnapshot(),
     systemInfo: SystemInfoSnapshot = SystemInfoSnapshot(),
 ) {
     Row(
@@ -105,8 +102,6 @@ internal fun SystemCardsContent(
                     when (systemInfo.addressType) {
                         NetworkAddressType.Unknown -> "--"
                         NetworkAddressType.Tun -> "TUN"
-                        NetworkAddressType.Lan -> "LAN"
-                        NetworkAddressType.Wan -> "WAN"
                     },
                 )
             }
@@ -120,27 +115,20 @@ internal fun SystemCardsContent(
                 .fillMaxHeight(),
             insideMargin = PaddingValues(16.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.home_system),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
-                BadgeLabel("SYS")
-            }
+            Text(
+                text = stringResource(R.string.home_app_process),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
             InfoRow(
-                "CPU",
+                stringResource(R.string.home_cpu_one_core),
                 systemInfo.cpuUsage,
                 Modifier.padding(top = 8.dp),
             )
             InfoRow(
-                "RAM",
-                memory.ramUsage,
+                stringResource(R.string.home_memory_pss),
+                systemInfo.memoryPss,
                 Modifier.padding(top = 4.dp),
             )
         }

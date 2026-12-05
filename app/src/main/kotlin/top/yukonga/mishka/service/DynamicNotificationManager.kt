@@ -9,11 +9,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
-import top.yukonga.mishka.R
 import top.yukonga.mishka.data.api.MihomoConnectionManager
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.StorageKeys
-import top.yukonga.mishka.platform.TunMode
 import top.yukonga.mishka.util.FormatUtils
 
 /**
@@ -54,28 +52,14 @@ class DynamicNotificationManager(
         }
     }
 
-    /**
-     * 根据设置启动动态通知或显示静态通知。
-     *
-     * ROOT 模式（RootTun / RootTproxy）下强制走静态：app 进程无 VpnService 系统 binding 加持，
-     * 后台时 device idle 让 1 Hz `/traffic` WS 帧合并 + `notify()` 批处理，动态通知会冻结
-     */
-    fun startOrFallbackStatic(storage: PlatformStorage, tunMode: TunMode = TunMode.Vpn) {
+    fun startOrFallbackStatic(storage: PlatformStorage) {
         val isDynamicEnabled = storage.getString(StorageKeys.DYNAMIC_NOTIFICATION, "true") == "true"
-        val isDynamic = isDynamicEnabled && tunMode == TunMode.Vpn
-        if (isDynamic) {
+        if (isDynamicEnabled) {
             val profileName = storage.getString(StorageKeys.ACTIVE_PROFILE_NAME, "Mishka")
             start(profileName)
         } else {
-            // 与设置页的隧道模式名同源，避免通知里出现「Root TUN」而设置里写「ROOT TUN」
-            val mode = context.getString(
-                when (tunMode) {
-                    TunMode.RootTun -> R.string.settings_tun_mode_root_tun
-                    TunMode.RootTproxy -> R.string.settings_tun_mode_root_tproxy
-                    TunMode.Vpn -> R.string.settings_tun_mode_vpn
-                }
-            )
-            val notification = NotificationHelper.buildRunningNotification(context, mode)
+            stop()
+            val notification = NotificationHelper.buildRunningNotification(context)
             context.getSystemService(NotificationManager::class.java)
                 ?.notify(NotificationHelper.NOTIFICATION_ID_VPN, notification)
         }

@@ -11,13 +11,12 @@ import (
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub"
 	authStore "github.com/metacubex/mihomo/listener/auth"
 	LC "github.com/metacubex/mihomo/listener/config"
 	mihomoHTTP "github.com/metacubex/mihomo/listener/http"
 )
 
-func vpnGatewayOption(value string) (hub.Option, error) {
+func vpnGatewayOption(value string) (func(*config.Config), error) {
 	var inet4, inet6 []netip.Prefix
 	for _, address := range strings.Split(value, ",") {
 		prefix, err := netip.ParsePrefix(address)
@@ -34,7 +33,7 @@ func vpnGatewayOption(value string) (hub.Option, error) {
 		return nil, fmt.Errorf("VPN gateway requires one IPv4 prefix and at most one IPv6 prefix")
 	}
 	return func(cfg *config.Config) {
-		// Builder 的真实地址与 fake-ip 池互不相关，且每次 reload 都必须覆盖。
+		// Builder addresses are independent of the selected fake-IP range.
 		cfg.General.Tun.Inet4Address = inet4
 		cfg.General.Tun.Inet6Address = inet6
 	}, nil
@@ -45,7 +44,7 @@ func takeVPNHTTPListener(fd int) (net.Listener, error) {
 	if file == nil {
 		return nil, fmt.Errorf("invalid VPN HTTP listener fd %d", fd)
 	}
-	// FileListener 持有 dup；子进程继承的原 fd 必须在成功和失败时都关闭。
+	// FileListener duplicates the fd. Release our intermediate dup on all paths.
 	defer file.Close()
 	listener, err := net.FileListener(file)
 	if err != nil {

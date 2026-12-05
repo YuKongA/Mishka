@@ -1,0 +1,250 @@
+--- a/component/mmdb/mmdb.go
++++ b/component/mmdb/mmdb.go
+@@ -3,0 +4 @@
++	"net"
+@@ -6 +6,0 @@
+-	mihomoOnce "github.com/metacubex/mihomo/common/once"
+@@ -25,0 +26 @@
++	readerMu  sync.RWMutex
+@@ -28,0 +30,2 @@
++	readerMu.Lock()
++	defer readerMu.Unlock()
+@@ -54 +57,4 @@
+-func IPInstance() IPReader {
++// 读锁覆盖整个查询，旧 mmap 只能在所有正在使用它的调用返回后释放。
++func LookupCode(ip net.IP) []string {
++	readerMu.RLock()
++	defer readerMu.RUnlock()
+@@ -73 +79 @@
+-	return ipReader
++	return ipReader.LookupCode(ip)
+@@ -76 +82,3 @@
+-func ASNInstance() ASNReader {
++func LookupASN(ip net.IP) (string, string) {
++	readerMu.RLock()
++	defer readerMu.RUnlock()
+@@ -87 +95 @@
+-	return asnReader
++	return asnReader.LookupASN(ip)
+@@ -91 +99,7 @@
+-	mihomoOnce.Reset(&ipOnce)
++	readerMu.Lock()
++	defer readerMu.Unlock()
++	if ipReader.Reader != nil {
++		_ = ipReader.Reader.Close()
++		ipReader = IPReader{}
++	}
++	ipOnce = sync.Once{}
+@@ -95 +109,7 @@
+-	mihomoOnce.Reset(&asnOnce)
++	readerMu.Lock()
++	defer readerMu.Unlock()
++	if asnReader.Reader != nil {
++		_ = asnReader.Reader.Close()
++		asnReader = ASNReader{}
++	}
++	asnOnce = sync.Once{}
+@@ -96,0 +117,5 @@
++
++func Retire() {
++	ReloadIP()
++	ReloadASN()
++}
+--- a/component/profile/cachefile/cache.go
++++ b/component/profile/cachefile/cache.go
+@@ -13,7 +13,7 @@
+ )
+ 
+ var (
+-	initOnce     sync.Once
++	cacheMu      sync.Mutex
+ 	fileMode     os.FileMode = 0o666
+ 	defaultCache *CacheFile
+ 
+@@ -100,7 +100,20 @@
+ 
+ // Cache return singleton of CacheFile
+ func Cache() *CacheFile {
+-	initOnce.Do(initCache)
++	cacheMu.Lock()
++	defer cacheMu.Unlock()
++	if defaultCache == nil {
++		initCache()
++	}
+ 
+ 	return defaultCache
+ }
++
++func Retire() {
++	cacheMu.Lock()
++	defer cacheMu.Unlock()
++	if defaultCache != nil && defaultCache.DB != nil {
++		_ = defaultCache.Close()
++	}
++	defaultCache = nil
++}
+--- a/component/resource/vehicle.go
++++ b/component/resource/vehicle.go
+@@ -44,7 +44,19 @@
+ 		}
+ 	}
+ 
+-	return os.WriteFile(path, buf, fileMode)
++	f, err := os.CreateTemp(dir, ".provider-*")
++	if err != nil {
++		return err
++	}
++	defer os.Remove(f.Name())
++	if _, err = f.Write(buf); err != nil {
++		f.Close()
++		return err
++	}
++	if err = f.Close(); err != nil {
++		return err
++	}
++	return os.Rename(f.Name(), path)
+ }
+ 
+ type FileVehicle struct {
+--- a/constant/path.go
++++ b/constant/path.go
+@@ -9,7 +9,6 @@
+ 	"strings"
+ 
+ 	"github.com/metacubex/mihomo/common/utils"
+-	"github.com/metacubex/mihomo/constant/features"
+ )
+ 
+ const Name = "mihomo"
+@@ -20,0 +20,2 @@
++	MMDBName      = "geoip.metadb"
++	BundledGeoDir string
+@@ -86,18 +87,22 @@
+ 
+ // IsSafePath return true if path is a subpath of homedir (or in the SAFE_PATHS environment variable)
+ func (p *path) IsSafePath(path string) bool {
+-	if p.allowUnsafePath || features.CMFA {
+-		return true
+-	}
+-	path = p.Resolve(path)
+-	for _, safePath := range p.SafePaths() {
+-		if rel, err := filepath.Rel(safePath, path); err == nil {
+-			if filepath.IsLocal(rel) {
+-				return true
+-			}
+-		}
+-	}
+-	return false
++	rel, err := filepath.Rel(p.HomeDir(), p.Resolve(path))
++	if err != nil || !filepath.IsLocal(rel) || rel == "." {
++		return false
++	}
++	full := p.HomeDir()
++	for _, part := range strings.Split(rel, string(filepath.Separator)) {
++		full = filepath.Join(full, part)
++		info, err := os.Lstat(full)
++		if os.IsNotExist(err) {
++			return true
++		}
++		if err != nil || info.Mode()&os.ModeSymlink != 0 {
++			return false
++		}
++	}
++	return true
+ }
+ 
+ func (p *path) SafePaths() []string {
+@@ -126,20 +131 @@
+-func (p *path) MMDB() string {
+-	files, err := os.ReadDir(p.homeDir)
+-	if err != nil {
+-		return ""
+-	}
+-	for _, fi := range files {
+-		if fi.IsDir() {
+-			// 目录则直接跳过
+-			continue
+-		} else {
+-			if strings.EqualFold(fi.Name(), "Country.mmdb") ||
+-				strings.EqualFold(fi.Name(), "geoip.db") ||
+-				strings.EqualFold(fi.Name(), "geoip.metadb") {
+-				GeoipName = fi.Name()
+-				return P.Join(p.homeDir, fi.Name())
+-			}
+-		}
+-	}
+-	return P.Join(p.homeDir, "geoip.metadb")
+-}
++func (p *path) MMDB() string { return p.GetAssetLocation(MMDBName) }
+@@ -147,18 +133 @@
+-func (p *path) ASN() string {
+-	files, err := os.ReadDir(p.homeDir)
+-	if err != nil {
+-		return ""
+-	}
+-	for _, fi := range files {
+-		if fi.IsDir() {
+-			// 目录则直接跳过
+-			continue
+-		} else {
+-			if strings.EqualFold(fi.Name(), "ASN.mmdb") {
+-				ASNName = fi.Name()
+-				return P.Join(p.homeDir, fi.Name())
+-			}
+-		}
+-	}
+-	return P.Join(p.homeDir, ASNName)
+-}
++func (p *path) ASN() string { return p.GetAssetLocation(ASNName) }
+@@ -193,13 +162,12 @@
+-func (p *path) GeoIP() string {
+-	files, err := os.ReadDir(p.homeDir)
+-	if err != nil {
+-		return ""
+-	}
+-	for _, fi := range files {
+-		if fi.IsDir() {
+-			// 目录则直接跳过
+-			continue
+-		} else {
+-			if strings.EqualFold(fi.Name(), "GeoIP.dat") {
+-				GeoipName = fi.Name()
+-				return P.Join(p.homeDir, fi.Name())
++func (p *path) GeoIP() string { return p.GetAssetLocation(GeoipName) }
++
++func (p *path) GeoSite() string { return p.GetAssetLocation(GeositeName) }
++
++func (p *path) GetAssetLocation(file string) string {
++	path := P.Join(p.homeDir, file)
++	switch file {
++	case ".geodata/geoip.metadb", ".geodata/geosite.dat", ".geodata/ASN.mmdb":
++		if _, err := os.Stat(path); BundledGeoDir != "" && os.IsNotExist(err) {
++			seed := P.Join(BundledGeoDir, P.Base(file))
++			if _, err := os.Stat(seed); err == nil {
++				return seed
+@@ -209,24 +177 @@
+-	return P.Join(p.homeDir, "GeoIP.dat")
+-}
+-
+-func (p *path) GeoSite() string {
+-	files, err := os.ReadDir(p.homeDir)
+-	if err != nil {
+-		return ""
+-	}
+-	for _, fi := range files {
+-		if fi.IsDir() {
+-			// 目录则直接跳过
+-			continue
+-		} else {
+-			if strings.EqualFold(fi.Name(), "GeoSite.dat") {
+-				GeositeName = fi.Name()
+-				return P.Join(p.homeDir, fi.Name())
+-			}
+-		}
+-	}
+-	return P.Join(p.homeDir, "GeoSite.dat")
+-}
+-
+-func (p *path) GetAssetLocation(file string) string {
+-	return P.Join(p.homeDir, file)
++	return path

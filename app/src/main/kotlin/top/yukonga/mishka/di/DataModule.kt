@@ -20,6 +20,7 @@ import top.yukonga.mishka.data.store.OverrideProfileStore
 import top.yukonga.mishka.data.store.ProfileTransformWriter
 import top.yukonga.mishka.domain.repository.OverrideProfileRepository
 import top.yukonga.mishka.domain.repository.SubscriptionRepository
+import top.yukonga.mishka.service.ProfileWorkerClient
 
 /**
  * data 层 Koin 装配：仓库 / 存储 / 处理器。
@@ -42,21 +43,24 @@ val dataModule = module {
 
     single { OverrideJsonStore(get(), get()) }
     single { OverrideProfileStore(get()) }
-    single { ProfileTransformWriter(get(), get()) }
+    single { ProfileTransformWriter(get(), get(), get()) }
+    single { ProfileWorkerClient(androidContext()) }
     single { SubscriptionProxyResolver(get(), get()) }
     single<OverrideProfileRepository> {
-        OverrideProfileRepositoryImpl(get(), get(), get(), get(), get(), get())
+        OverrideProfileRepositoryImpl(get(), get(), get(), get())
     }
     single { RuleLatencyTester(get()) }
     single { MihomoConnectionManager(get()) }
 
-    single { SubscriptionRepositoryImpl(get(), get(), get(), get(), getOrNull(), get(), get()) }
+    single { SubscriptionRepositoryImpl(get(), get(), get(), get(), get(), get(), get()) }
     single<SubscriptionRepository> { get<SubscriptionRepositoryImpl>() }
 
     factory {
         ProfileProcessor(
             repo = get(),
-            fileManager = get(),
+            context = androidContext(),
+            worker = get(),
+            transforms = get(),
             defaultProfileName = androidContext().getString(R.string.subscription_default_name),
             proxyResolver = get(),
         )

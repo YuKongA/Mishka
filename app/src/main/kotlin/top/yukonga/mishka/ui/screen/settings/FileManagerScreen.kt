@@ -11,19 +11,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.mishka.R
+import top.yukonga.mishka.platform.showToast
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
 import top.yukonga.mishka.ui.component.BackNavigationIcon
 import top.yukonga.mishka.ui.component.blur.BlurredBar
 import top.yukonga.mishka.ui.component.blur.rememberBlurBackdrop
 import top.yukonga.mishka.ui.component.overScrollVertical
 import top.yukonga.mishka.ui.util.horizontalCutoutPadding
+import top.yukonga.mishka.util.describe
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -43,6 +51,8 @@ fun FileManagerScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val uiState = subscriptionViewModel?.uiState?.collectAsStateWithLifecycle()?.value
     val importedSubs = uiState?.subscriptions.orEmpty().filter { it.imported }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val backdrop = rememberBlurBackdrop()
     val blurActive = backdrop != null
@@ -97,10 +107,22 @@ fun FileManagerScreen(
                                 title = sub.name.ifBlank { sub.id.take(8) },
                                 summary = sub.id,
                                 onClick = {
-                                    val files = subscriptionViewModel?.fileManager?.listImportedFiles(sub.id).orEmpty()
-                                    val firstFile = files.firstOrNull { it == "config.yaml" } ?: files.firstOrNull()
-                                    if (firstFile != null) {
-                                        onOpenFile(sub.id, firstFile)
+                                    scope.launch {
+                                        try {
+                                            val files = withContext(Dispatchers.IO) {
+                                                subscriptionViewModel?.fileManager?.listImportedFiles(sub.id).orEmpty()
+                                            }
+                                            val first = files.firstOrNull { it == "config.yaml" } ?: files.firstOrNull()
+                                            if (first == null) {
+                                                showToast(context.getString(R.string.file_manager_read_failed, sub.name.ifBlank { sub.id }), long = true)
+                                            } else {
+                                                onOpenFile(sub.id, first)
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            showToast(context.getString(R.string.file_manager_read_failed, e.describe()), long = true)
+                                        }
                                     }
                                 },
                             )

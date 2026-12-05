@@ -1,74 +1,60 @@
 package top.yukonga.mishka.service
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.channels.FileChannel
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.WRITE
+import java.util.UUID
 
-/**
- * 订阅文件操作。三阶段目录：pending → processing → imported。
- * processing 是单例目录，串行使用。
- */
+/** Main-process storage owner. Worker requests receive only a unique staging directory. */
 object ProfileFileOps {
 
     // 回滚目录带 uuid：进程死在两次 rename 之间时，靠它还原 imported/{uuid}/
-    private const val COMMIT_STAGING = "commit.new"
     private const val COMMIT_OLD_PREFIX = "commit.old."
 
-    private fun getWorkDir(context: Context): File {
-        val dir = File(context.filesDir, "mihomo")
-        if (!dir.exists()) dir.mkdirs()
+    internal fun getWorkDir(context: Context): File {
+        val dir = File(context.filesDir.canonicalFile, "mihomo")
+        require(!Files.isSymbolicLink(dir.toPath())) { "Unsafe profile root: $dir" }
+        Files.createDirectories(dir.toPath())
         return dir
     }
 
     // === 目录访问 ===
 
-    fun getImportedDir(context: Context, uuid: String): File {
-        val dir = File(getWorkDir(context), "imported/$uuid")
-        if (!dir.exists()) dir.mkdirs()
-        return dir
+    internal fun profileDir(context: Context, parent: String, uuid: String): File {
+        require(UUID.fromString(uuid).toString() == uuid) { "Invalid subscription ID" }
+        return File(getWorkDir(context), "$parent/$uuid").also {
+            require(it.canonicalFile == it.absoluteFile) { "Unsafe subscription directory: $it" }
+        }
     }
+
+    fun getImportedDir(context: Context, uuid: String): File = profileDir(context, "imported", uuid)
 
     fun getPendingDir(context: Context, uuid: String): File {
-        val dir = File(getWorkDir(context), "pending/$uuid")
+        val dir = profileDir(context, "pending", uuid)
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
-
-    /** 单例 processing 沙箱目录。 */
-    fun getProcessingDir(context: Context): File {
-        val dir = File(getWorkDir(context), "processing")
-        if (!dir.exists()) dir.mkdirs()
-        return dir
-    }
-
-    fun getSubscriptionDir(context: Context, uuid: String): File = getImportedDir(context, uuid)
-
-    fun getSubscriptionConfigFile(context: Context, uuid: String): File =
-        File(getImportedDir(context, uuid), "config.yaml")
 
     fun hasValidConfig(context: Context, uuid: String?): Boolean {
         if (uuid.isNullOrEmpty()) return false
-        val config = File(File(getWorkDir(context), "imported/$uuid"), "config.yaml")
-        return config.isFile && config.length() > 0
-    }
-
-    /**
-     * ROOT 模式运行时沙箱目录（mihomo 以 uid=0 在此写 provider/ruleset 缓存，不污染 imported/）。
-     */
-    fun getRuntimeDir(context: Context, uuid: String): File =
-        File(getWorkDir(context), "runtime/$uuid")
-
-    /** 不创建目录。回写缓存时不能把已删除的订阅目录又 mkdir 出来。 */
-    fun peekImportedDir(context: Context, uuid: String): File =
-        File(getWorkDir(context), "imported/$uuid")
-
-    fun listRuntimeUuids(context: Context): List<String> {
-        val runtime = File(getWorkDir(context), "runtime")
-        return runtime.listFiles()?.filter { it.isDirectory }?.map { it.name }.orEmpty()
+        val config = File(getImportedDir(context, uuid), "config.yaml")
+        return Files.isRegularFile(config.toPath(), NOFOLLOW_LINKS) && config.canRead() && config.length() > 0
     }
 
     // === pending 写入 ===
@@ -76,30 +62,65 @@ object ProfileFileOps {
     fun savePendingConfig(context: Context, uuid: String, content: String): File {
         val dir = getPendingDir(context, uuid)
         val file = File(dir, "config.yaml")
-        file.writeText(content)
+        writeAtomically(file, content)
         return file
     }
 
     fun releasePending(context: Context, uuid: String) {
-        val pending = File(getWorkDir(context), "pending/$uuid")
-        if (pending.exists()) pending.deleteRecursively()
+        AppOwnedFiles.delete(profileDir(context, "pending", uuid))
     }
 
     // === processing 沙箱 ===
 
-    /**
-     * 清空 processing/ 并复制 pending/{uuid}/ → processing/。
-     * 若 pending/{uuid}/ 不存在（File 类型尚未写入），仍创建空 processing/。
-     */
-    fun prepareProcessing(context: Context, uuid: String): File {
-        val processing = getProcessingDir(context)
-        processing.deleteRecursively()
-        processing.mkdirs()
-        val pending = File(getWorkDir(context), "pending/$uuid")
-        if (pending.exists()) {
-            pending.copyRecursively(processing, overwrite = true)
+    internal fun newRequest(context: Context): File {
+        val stage = profileDir(context, "processing", UUID.randomUUID().toString())
+        check(File(stage, ".mishka").mkdirs()) { "Cannot create profile staging directory" }
+        try {
+            check(File(stage, ".mishka/lock").createNewFile())
+            return stage
+        } catch (e: Throwable) {
+            AppOwnedFiles.delete(stage)
+            throw e
         }
-        return processing
+    }
+
+    fun prepareProcessing(context: Context, uuid: String, fromPending: Boolean): File {
+        val stage = newRequest(context)
+        try {
+            val imported = getImportedDir(context, uuid)
+            copyProfile(imported, stage)
+            snapshotGeodata(imported, stage)
+            val cache = profileDir(context, "profile-cache", uuid)
+            val current = File(cache, "current")
+            if (Files.isRegularFile(current.toPath(), NOFOLLOW_LINKS)) {
+                snapshotGeodata(File(cache, UUID.fromString(current.readText()).toString()), stage)
+            }
+            if (fromPending) copyProfile(profileDir(context, "pending", uuid), stage)
+            return stage
+        } catch (e: Throwable) {
+            AppOwnedFiles.delete(stage)
+            throw e
+        }
+    }
+
+    internal fun copyProfile(source: File, dest: File) {
+        if (Files.notExists(source.toPath(), NOFOLLOW_LINKS)) return
+        require(Files.isDirectory(source.toPath(), NOFOLLOW_LINKS)) { "Invalid profile directory: $source" }
+        fun copy(file: File, target: File) {
+            require(!Files.isSymbolicLink(file.toPath())) { "Unsafe profile path: $file" }
+            if (file.isDirectory) {
+                Files.createDirectories(target.toPath())
+                for (child in file.listFiles() ?: throw IOException("Cannot read $file")) copy(child, File(target, child.name))
+            } else {
+                require(Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) { "Invalid profile file: $file" }
+                Files.copy(file.toPath(), target.toPath(), REPLACE_EXISTING)
+                target.setLastModified(file.lastModified())
+            }
+        }
+        for (file in source.listFiles() ?: throw IOException("Cannot read $source")) {
+            if (file.name in GEODATA_FILES || file.name == ".mishka" || file.name == ".revision" || file.name == "mihomo.log") continue
+            copy(file, File(dest, file.name))
+        }
     }
 
     /**
@@ -109,95 +130,66 @@ object ProfileFileOps {
      */
     fun writeAtomically(target: File, content: String) {
         target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        FileOutputStream(tmp).use { out ->
-            out.write(content.toByteArray())
-            out.fd.sync()
-        }
-        if (!tmp.renameTo(target)) {
-            tmp.delete()
-            throw IOException("rename ${tmp.name} -> ${target.name} failed")
-        }
-    }
-
-    fun writeProcessingConfig(workDir: String, content: String): File {
-        val file = File(workDir, "config.yaml")
-        file.parentFile?.mkdirs()
-        file.writeText(content)
-        return file
+        val tmp = File.createTempFile(".write-", null, target.parentFile)
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(content.toByteArray())
+                out.fd.sync()
+            }
+            Files.move(tmp.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally { tmp.delete() }
     }
 
     /** 清 processing/ 与提交残留；commit.old.{uuid} 在 imported/{uuid}/ 缺失时用于还原。 */
     fun cleanupProcessing(context: Context) {
         val workDir = getWorkDir(context)
         val processing = File(workDir, "processing")
-        if (processing.exists()) processing.deleteRecursively()
-        File(workDir, COMMIT_STAGING).deleteRecursively()
-        workDir.listFiles { f -> f.isDirectory && f.name.startsWith(COMMIT_OLD_PREFIX) }
+        require(!Files.isSymbolicLink(processing.toPath())) { "Unsafe staging root: $processing" }
+        for (stage in processing.listFiles().orEmpty()) {
+            val lock = File(stage, ".mishka/lock")
+            if (lock.canonicalFile != lock.absoluteFile || !lock.isFile) AppOwnedFiles.delete(stage) else {
+                FileChannel.open(lock.toPath(), WRITE).use { channel ->
+                    channel.tryLock()?.use { AppOwnedFiles.delete(stage) }
+                }
+            }
+        }
+        workDir.listFiles { f -> f.name.startsWith(COMMIT_OLD_PREFIX) && Files.isDirectory(f.toPath(), NOFOLLOW_LINKS) }
             ?.forEach { saved ->
-                val imported = File(workDir, "imported/${saved.name.removePrefix(COMMIT_OLD_PREFIX)}")
-                if (imported.exists()) removeMaybeRootOwned(saved) else saved.renameTo(imported)
+                val imported = getImportedDir(context, saved.name.removePrefix(COMMIT_OLD_PREFIX))
+                if (imported.exists()) AppOwnedFiles.delete(saved) else Files.move(saved.toPath(), imported.toPath(), ATOMIC_MOVE)
             }
     }
 
-    /**
-     * 提交：processing/ 拷进 commit.new/，再 rename 换入 imported/{uuid}/，最后删 pending/{uuid}/。
-     *
-     * 拷贝排在所有删除之前，失败时 imported/{uuid}/ 仍完整——update 路径下它是唯一副本。
-     */
-    fun commitProcessingToImported(context: Context, uuid: String) {
-        val workDir = getWorkDir(context)
-        val processing = getProcessingDir(context)
-        val imported = File(workDir, "imported/$uuid")
-        val pending = File(workDir, "pending/$uuid")
-        val staging = File(workDir, COMMIT_STAGING)
-        val old = File(workDir, "$COMMIT_OLD_PREFIX$uuid")
-
-        staging.deleteRecursively()
-        removeMaybeRootOwned(old)
+    /** Keep the previous committed files until the matching Room transaction returns successfully. */
+    suspend fun commit(context: Context, uuid: String, stage: File, consumePending: Boolean, persist: suspend () -> Unit) {
+        val work = getWorkDir(context)
+        val imported = getImportedDir(context, uuid)
+        val pending = profileDir(context, "pending", uuid)
+        val old = File(work, "$COMMIT_OLD_PREFIX$uuid")
+        if (old.exists() && !imported.exists()) Files.move(old.toPath(), imported.toPath(), ATOMIC_MOVE)
+        AppOwnedFiles.delete(old)
+        AppOwnedFiles.delete(File(stage, ".mishka"))
+        File(stage, ".revision").writeText(stage.name)
+        Files.createDirectories(imported.parentFile!!.toPath())
+        if (imported.exists()) Files.move(imported.toPath(), old.toPath(), ATOMIC_MOVE)
         try {
-            staging.mkdirs()
-            if (processing.exists()) processing.copyRecursively(staging, overwrite = true)
-        } catch (e: Throwable) {
-            staging.deleteRecursively()
-            throw e
+            Files.move(stage.toPath(), imported.toPath(), ATOMIC_MOVE)
+            try { persist() } catch (failure: Throwable) {
+                Files.move(imported.toPath(), stage.toPath(), ATOMIC_MOVE)
+                throw failure
+            }
+        } catch (failure: Throwable) {
+            if (old.exists()) Files.move(old.toPath(), imported.toPath(), ATOMIC_MOVE)
+            throw failure
         }
-
-        imported.parentFile?.mkdirs()
-        val movedAside = imported.exists() && imported.renameTo(old)
-        if (imported.exists()) {
-            staging.deleteRecursively()
-            throw IOException("Cannot move aside imported/$uuid")
-        }
-        if (!staging.renameTo(imported)) {
-            if (movedAside) old.renameTo(imported)
-            staging.deleteRecursively()
-            throw IOException("Cannot swap in imported/$uuid")
-        }
-        if (movedAside) removeMaybeRootOwned(old)
-        if (pending.exists()) pending.deleteRecursively()
+        AppOwnedFiles.delete(old)
+        if (consumePending) AppOwnedFiles.delete(pending)
     }
 
-    /** 目录里可能有 root:root 文件，Kotlin 无权限 unlink 时走 su 兜底。 */
-    private fun removeMaybeRootOwned(dir: File) {
-        if (dir.exists() && !dir.deleteRecursively()) RootHelper.rmRfAsRoot(dir.absolutePath)
-    }
-
-    // === 删除与复制 ===
-
-    /**
-     * 删除 imported/、pending/ 与 ROOT runtime/。
-     * 调用方可能在主线程协程里：等沙箱锁和 rm 都不能占住那个线程。
-     */
     suspend fun deleteProfileDirs(context: Context, uuid: String) = withContext(Dispatchers.IO) {
-        val imported = File(getWorkDir(context), "imported/$uuid")
-        val pending = File(getWorkDir(context), "pending/$uuid")
-        if (imported.exists() && !imported.deleteRecursively()) {
-            RootHelper.rmRfAsRoot(imported.absolutePath)
-        }
-        if (pending.exists()) pending.deleteRecursively()
-        // 与 prepare/release 同一把锁。直接 rm -rf 会在新沙箱建好后补删。
-        RootRuntimeCache.discard(context, uuid)
+        ProfileRevision.discard(context, uuid)
+        AppOwnedFiles.delete(getImportedDir(context, uuid))
+        AppOwnedFiles.delete(profileDir(context, "pending", uuid))
     }
 
     /**
@@ -208,8 +200,12 @@ object ProfileFileOps {
      */
     suspend fun deleteOrphanProfileDirs(context: Context, knownUuids: Set<String>): List<String> {
         val workDir = getWorkDir(context)
-        val orphans = listOf("imported", "pending")
-            .flatMap { sub -> File(workDir, sub).listFiles()?.filter { it.isDirectory }.orEmpty() }
+        val orphans = listOf("imported", "pending", "profile-cache")
+            .flatMap { sub ->
+                val root = File(workDir, sub)
+                require(!Files.isSymbolicLink(root.toPath())) { "Unsafe profile directory: $root" }
+                root.listFiles()?.filter { Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }.orEmpty()
+            }
             .map { it.name }
             .distinct()
             .filter { it !in knownUuids }
@@ -217,79 +213,20 @@ object ProfileFileOps {
         return orphans
     }
 
-    // === ROOT 运行时沙箱 ===
-
-    /**
-     * ROOT 启动前准备：清残留 → 从 imported/{uuid}/ 复制一份到 runtime/{uuid}/（app UID 写入）→ 重建 geodata 链接。
-     * 复制保留 mtime：Fetcher.Initial 用它和 interval 比较，重置成「现在」会让 ROOT 每次都显得刚更新过。
-     * 调用方必须是 [RootRuntimeCache.prepare]，由它持沙箱锁并递增代次。
-     */
-    fun prepareRootRuntime(context: Context, uuid: String): File {
-        val imported = File(getWorkDir(context), "imported/$uuid")
-        val runtime = getRuntimeDir(context, uuid)
-        // 先清残留（可能是 root:root 遗孤，Kotlin 删不掉走 su）
-        if (runtime.exists()) {
-            if (!runtime.deleteRecursively()) {
-                RootHelper.rmRfAsRoot(runtime.absolutePath)
-            }
-        }
-        runtime.mkdirs()
-        if (imported.exists()) {
-            imported.copyRecursively(runtime, overwrite = true)
-            preserveCopiedMtimes(imported, runtime)
-        }
-        ensureGeodataLinks(context, runtime)
-        return runtime
-    }
-
-    private fun preserveCopiedMtimes(source: File, dest: File) {
-        source.walkTopDown().forEach { file ->
-            if (Files.isSymbolicLink(file.toPath()) || !file.isFile) return@forEach
-            val copied = File(dest, file.relativeTo(source).path)
-            if (Files.isSymbolicLink(copied.toPath()) || !copied.isFile) return@forEach
-            copied.setLastModified(file.lastModified())
-        }
-    }
-
-    /**
-     * ROOT 停止后清理 runtime/{uuid}/。必须在 mihomo 进程确认死亡后调用。
-     * 运行期 mihomo 以 root 写入的文件 Kotlin 无法 unlink，直接走 su rm -rf。
-     */
-    fun cleanupRootRuntime(context: Context, uuid: String) {
-        val runtime = getRuntimeDir(context, uuid)
-        if (!runtime.exists()) return
-        // app 权限能删的先删（省 su 调用）；失败走 root
-        if (!runtime.deleteRecursively()) {
-            RootHelper.rmRfAsRoot(runtime.absolutePath)
-        }
-    }
-
-    /**
-     * 兜底：擦净整个 runtime/ 目录。切换到 VPN 模式时调用，回收 root 遗孤。
-     */
-    fun cleanupAllRootRuntime(context: Context) {
-        val runtime = File(getWorkDir(context), "runtime")
-        if (!runtime.exists()) return
-        if (!runtime.deleteRecursively()) {
-            RootHelper.rmRfAsRoot(runtime.absolutePath)
-        }
-    }
-
     /** 读取订阅目录的最后修改时间（不创建目录）。目录不存在或 mtime <= 0 返回 null。 */
     fun getProfileDirLastModified(context: Context, uuid: String, pending: Boolean): Long? {
-        val sub = if (pending) "pending/$uuid" else "imported/$uuid"
-        val dir = File(getWorkDir(context), sub)
+        val dir = profileDir(context, if (pending) "pending" else "imported", uuid)
         if (!dir.exists()) return null
         return dir.lastModified().takeIf { it > 0 }
     }
 
     /** 列出 imported/{uuid} 下所有普通文件的相对路径（递归）。目录不存在返回空列表。 */
     fun listImportedFiles(context: Context, uuid: String): List<String> {
-        val root = File(getWorkDir(context), "imported/$uuid")
+        val root = getImportedDir(context, uuid)
         if (!root.exists() || !root.isDirectory) return emptyList()
         val result = mutableListOf<String>()
-        root.walkTopDown().forEach { file ->
-            if (file.isFile) {
+        root.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) && it.name !in GEODATA_FILES }.forEach { file ->
+            if (Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && file.name !in PROFILE_METADATA && file.name !in GEODATA_FILES) {
                 val rel = file.relativeTo(root).invariantSeparatorsPath
                 result.add(rel)
             }
@@ -298,31 +235,34 @@ object ProfileFileOps {
     }
 
     fun readImportedFile(context: Context, uuid: String, relativePath: String): String? {
-        val root = File(getWorkDir(context), "imported/$uuid")
-        val target = File(root, relativePath)
-        val canonicalRoot = root.canonicalFile
-        val canonicalTarget = runCatching { target.canonicalFile }.getOrNull() ?: return null
-        if (!canonicalTarget.startsWith(canonicalRoot)) return null
+        val root = getImportedDir(context, uuid)
+        val canonicalTarget = checkedProfileFile(root, relativePath)
         if (!canonicalTarget.isFile) return null
         return runCatching { canonicalTarget.readText() }.getOrNull()
     }
 
-    fun writeImportedFile(context: Context, uuid: String, relativePath: String, content: String) {
-        val root = File(getWorkDir(context), "imported/$uuid")
-        val target = File(root, relativePath)
-        val canonicalRoot = root.canonicalFile
-        val canonicalTarget = target.canonicalFile
-        require(canonicalTarget.startsWith(canonicalRoot)) {
-            "Path traversal blocked: $relativePath"
-        }
-        canonicalTarget.parentFile?.mkdirs()
-        canonicalTarget.writeText(content)
+    internal fun checkedProfileFile(root: File, path: String): File {
+        val target = File(root, path)
+        val parts = path.split('/')
+        require(parts.none { it.isEmpty() || it == "." || it == ".." } && parts.first() !in GEODATA_FILES &&
+            parts.first() !in PROFILE_METADATA && target.canonicalFile == target.absoluteFile &&
+            target.startsWith(root)) { "Unsafe profile path: $path" }
+        return target
     }
+
+    internal const val PROVIDER_SOURCES_FILE = ".provider-sources.json"
+    private val PROFILE_METADATA = setOf(".revision", ".mishka", "cache.db", PROVIDER_SOURCES_FILE)
 
     // === GeoIP 共享管理 ===
 
-    // internal：WebDAV 备份（BackupManager）复用此名单排除订阅目录里的 GeoIP 链接/拷贝
+    internal const val GEO_CACHE = ".geodata"
+    private val bundledGeo = listOf("geoip.metadb", "geosite.dat", "ASN.mmdb")
+    private val bundledGeoLock = Mutex()
+    private val geoCacheName = Regex("(?:GeoIP\\.dat|geoip\\.metadb|geosite\\.dat|ASN\\.mmdb)(?:-[0-9a-f]{64})?")
+
+    // 备份与编辑器都排除可重新下载的数据库（包括自定义来源）。
     internal val GEODATA_FILES = listOf(
+        GEO_CACHE, "geoip.db",
         "geoip.metadb",
         "Country.mmdb", "country.mmdb",
         "geoip.dat", "GeoIP.dat",
@@ -332,28 +272,68 @@ object ProfileFileOps {
 
     fun getGeodataDir(context: Context): File {
         val dir = File(getWorkDir(context), "geodata")
+        require(!Files.isSymbolicLink(dir.toPath())) { "Unsafe geodata root: $dir" }
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
 
-    /**
-     * 为订阅目录创建 GeoIP 文件的符号链接（失败则复制）。
-     * 确保 mihomo -t/-d 在订阅目录下能找到 GeoIP 文件。
-     */
-    fun ensureGeodataLinks(context: Context, subscriptionDir: File) {
-        val geodataDir = getGeodataDir(context)
-        for (fileName in GEODATA_FILES) {
-            val source = File(geodataDir, fileName)
-            val target = File(subscriptionDir, fileName)
-            if (source.exists() && !target.exists()) {
+    internal suspend fun prepareBundledGeodata(context: Context) = withContext(Dispatchers.IO) {
+        bundledGeoLock.withLock {
+            val dir = getGeodataDir(context)
+            val updateDate = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+            for (name in bundledGeo) {
+                currentCoroutineContext().ensureActive()
+                val target = File(dir, name)
+                if (target.isFile && target.lastModified() >= updateDate && target.length() > 0) continue
+                val temp = File.createTempFile("geo-", ".tmp", dir)
                 try {
-                    Files.createSymbolicLink(target.toPath(), source.toPath())
-                } catch (_: Exception) {
-                    try {
-                        source.copyTo(target, overwrite = false)
-                    } catch (_: Exception) {
+                    context.assets.open(name).use { input ->
+                        FileOutputStream(temp).use { out ->
+                            if (input.copyTo(out) == 0L) throw IOException("Empty bundled $name")
+                            out.fd.sync()
+                        }
                     }
+                    Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                } catch (e: IOException) {
+                    Log.w("ProfileFileOps", "Could not install bundled $name", e)
+                } finally {
+                    temp.delete()
                 }
+            }
+        }
+    }
+
+    internal fun snapshotGeodata(source: File, dest: File) {
+        val from = File(source, GEO_CACHE)
+        require(from.canonicalFile == from.absoluteFile) { "Unsafe geodata directory: $from" }
+        if (Files.notExists(from.toPath(), NOFOLLOW_LINKS)) return
+        require(Files.isDirectory(from.toPath(), NOFOLLOW_LINKS)) { "Invalid geodata directory: $from" }
+        val to = File(dest, GEO_CACHE)
+        require(to.canonicalFile == to.absoluteFile) { "Unsafe geodata directory: $to" }
+        Files.createDirectories(to.toPath())
+        val candidate = File(to, ".snapshot").toPath()
+        Files.deleteIfExists(candidate) // 进程可能死在复制与 rename 之间。
+        for (file in from.listFiles() ?: throw IOException("Cannot read $from")) {
+            if (!geoCacheName.matches(file.name)) continue
+            val sourcePath = file.toPath()
+            val target = File(to, file.name).toPath()
+            try {
+                val modified = Files.getLastModifiedTime(sourcePath, NOFOLLOW_LINKS)
+                require(Files.isRegularFile(sourcePath, NOFOLLOW_LINKS)) { "Invalid geodata file: $file" }
+                val targetModified = if (Files.exists(target, NOFOLLOW_LINKS)) {
+                    require(Files.isRegularFile(target, NOFOLLOW_LINKS)) { "Invalid geodata file: $target" }
+                    Files.getLastModifiedTime(target)
+                } else null
+                if (targetModified != null && targetModified >= modified) continue
+                // Android SELinux 禁止应用创建硬链接。复制期间内核可用 rename 发布新文件。
+                Files.copy(sourcePath, candidate, NOFOLLOW_LINKS, COPY_ATTRIBUTES)
+                require(Files.isRegularFile(candidate, NOFOLLOW_LINKS)) { "Invalid geodata file: $file" }
+                if (targetModified != null && targetModified >= Files.getLastModifiedTime(candidate)) continue
+                Files.move(candidate, target, ATOMIC_MOVE, REPLACE_EXISTING)
+            } catch (e: NoSuchFileException) {
+                if (!Files.notExists(sourcePath, NOFOLLOW_LINKS)) throw e
+            } finally {
+                Files.deleteIfExists(candidate)
             }
         }
     }

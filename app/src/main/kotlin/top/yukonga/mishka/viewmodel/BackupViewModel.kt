@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +56,7 @@ class BackupViewModel(
     }
 
     fun backup() = runBusy {
+        if (!ensureProxyStopped()) return@runBusy
         val client = client() ?: return@runBusy
         backupManager.withTransferFile { file ->
             backupManager.writeBackupTo(file)
@@ -72,7 +74,7 @@ class BackupViewModel(
                 return@withTransferFile
             }
             backupManager.restoreBackupFrom(file)
-            _uiState.update { it.copy(restoreCompleted = true) }
+            completeRestore()
         }
     }
 
@@ -81,6 +83,7 @@ class BackupViewModel(
      * 用户取消（Uri 为 null）不提示。
      */
     fun exportBackup(pickTarget: (onResult: (Uri?) -> Unit) -> Unit) = runBusy {
+        if (!ensureProxyStopped()) return@runBusy
         val uri = suspendCancellableCoroutine<Uri?> { cont ->
             pickTarget { result -> cont.resume(result) }
         } ?: return@runBusy
@@ -92,10 +95,14 @@ class BackupViewModel(
     fun restoreFromDocument(uri: Uri) = runBusy {
         if (!ensureProxyStopped()) return@runBusy
         backupManager.importFrom(uri)
+        completeRestore()
+    }
+
+    private fun completeRestore() {
         _uiState.update { it.copy(restoreCompleted = true) }
     }
 
-    // 恢复覆盖 imported/ 与 DB，代理运行/过渡态期间禁止（mihomo 正在读这些文件）
+    // 归档包含会话正在写入的缓存，备份和恢复都需要先停止 VPN。
     private fun ensureProxyStopped(): Boolean {
         val state = ProxyServiceBridge.state.value.state
         if (state != ProxyState.Stopped && state != ProxyState.Error) {
@@ -111,6 +118,8 @@ class BackupViewModel(
         viewModelScope.launch {
             try {
                 block()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 showToast(context.getString(R.string.backup_failed, e.describe()), long = true)
             } finally {

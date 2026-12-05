@@ -1,16 +1,25 @@
 package top.yukonga.mishka.data.repository
 
+import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.yukonga.mishka.data.bridge.CoreFetchProgress
-import top.yukonga.mishka.data.bridge.MishkaCoreBridge
+import top.yukonga.mishka.data.database.decodeOverrideIds
+import top.yukonga.mishka.data.store.OverrideReplacement
+import top.yukonga.mishka.data.store.ProfileTransformWriter
 import top.yukonga.mishka.data.bridge.MishkaCoreError
 import top.yukonga.mishka.domain.model.ProfileType
-import top.yukonga.mishka.platform.ProfileFileManager
+import top.yukonga.mishka.domain.model.Subscription
+import top.yukonga.mishka.service.AppOwnedFiles
+import top.yukonga.mishka.service.ProfileFileOps
+import top.yukonga.mishka.service.ProfileWorkerClient
+import java.io.File
 import java.net.URI
 
 /**
@@ -38,7 +47,9 @@ class ConfigValidationException(message: String) : Exception(message)
  */
 class ProfileProcessor(
     private val repo: SubscriptionRepositoryImpl,
-    private val fileManager: ProfileFileManager,
+    private val context: Context,
+    private val worker: ProfileWorkerClient,
+    private val transforms: ProfileTransformWriter,
     /** 自动命名兜底链的最后一环，由调用方按 locale 取值——data 层拿不到资源 */
     private val defaultProfileName: String,
     private val proxyResolver: SubscriptionProxyResolver,
@@ -53,8 +64,8 @@ class ProfileProcessor(
         processLock.withLock {
             // 顺序有意义：cleanupProcessing 会把 commit.old.{uuid} 还原回 imported/，
             // 反扫必须看到还原后的结果
-            fileManager.cleanupProcessing()
-            val orphans = fileManager.deleteOrphanDirs(repo.knownUuids())
+            repo.withProfileLock { ProfileFileOps.cleanupProcessing(context) }
+            val orphans = repo.cleanupOrphanDirs()
             if (orphans.isNotEmpty()) Log.i(TAG, "Removed orphan profile dirs: $orphans")
         }
     }
@@ -74,42 +85,40 @@ class ProfileProcessor(
         // 三阶段全是阻塞磁盘操作（递归拷贝 / 递归删除 / rename），占 Default 会与 Compose
         // 重组和 appScope 的 Room Flow 合并抢同一批 CPU 线程
     ) = withContext(Dispatchers.IO) {
+        ProfileFileOps.prepareBundledGeodata(context)
         processLock.withLock {
-            val (snapshot, workDir) = repo.withProfileLock {
-                if (isUpdate) {
+            val (snapshot, stage) = repo.withProfileLock {
+                val snapshot = if (isUpdate) {
                     val imported = repo.queryImported(uuid)
                         ?: throw IllegalArgumentException("Profile $uuid not found")
-                    val snap = PendingSnapshot(
-                        imported.uuid, imported.name, imported.type, imported.source,
-                        imported.userAgent, imported.ageSecretKey, imported.interval,
+                    PendingSnapshot(
+                        imported.type, imported.source, imported.userAgent, imported.ageSecretKey,
+                        Subscription(overrideIds = imported.overrideIds.decodeOverrideIds(),
+                            overrideSortPreference = imported.overrideSortPreference.decodeOverrideIds()),
                     )
-                    val dir = fileManager.prepareProcessing(uuid)
-                    // File 类型需要保留旧 config.yaml 作基准；Url 类型会被 force=true 覆盖下载
-                    fileManager.readImportedFile(uuid, "config.yaml")?.let {
-                        fileManager.writeProcessingConfig(dir, it)
-                    }
-                    snap to dir
                 } else {
                     val pending = repo.queryPending(uuid)
                         ?: throw IllegalArgumentException("No pending profile for $uuid")
                     pending.enforceFieldValid()
-                    val dir = fileManager.prepareProcessing(uuid)
                     PendingSnapshot(
-                        pending.uuid, pending.name, pending.type, pending.source,
-                        pending.userAgent, pending.ageSecretKey, pending.interval,
-                    ) to dir
+                        pending.type, pending.source, pending.userAgent, pending.ageSecretKey,
+                        Subscription(overrideIds = pending.overrideIds.decodeOverrideIds(),
+                            overrideSortPreference = pending.overrideSortPreference.decodeOverrideIds()),
+                    )
                 }
+                snapshot to ProfileFileOps.prepareProcessing(context, uuid, fromPending = !isUpdate)
             }
 
             try {
+                transforms.writeSnapshot(snapshot.selection, stage)
                 val proxyUrl = if (snapshot.type == ProfileType.Url) proxyResolver.resolve() else null
 
                 val result = try {
-                    MishkaCoreBridge.fetchAndValid(
-                        workDir = workDir,
+                    worker.process(
+                        stage = stage,
                         url = if (snapshot.type == ProfileType.Url) snapshot.source else "",
                         force = snapshot.type == ProfileType.Url,
-                        httpProxy = proxyUrl,
+                        proxy = proxyUrl,
                         userAgent = snapshot.userAgent,
                         ageSecretKey = snapshot.ageSecretKey,
                         onProgress = { p -> onProgress(mapProgress(p)) },
@@ -126,40 +135,75 @@ class ProfileProcessor(
                 // commit 从这里到块尾不可取消：目录 rename 换入与 DB 更新之间被打断就是两者不一致。
                 // 块内还要再取 profileLock，等锁期间同样取消不了；processLock → profileLock
                 // 这个嵌套顺序全仓只此一处，别在别处反着取
+                currentCoroutineContext().ensureActive()
                 withContext(NonCancellable) {
                     repo.withProfileLock {
                         if (isUpdate) {
-                            val current = repo.queryImported(uuid)
-                                ?: throw IllegalArgumentException("Imported profile $uuid disappeared during update")
-                            check(current.uuid == snapshot.uuid)
-                            fileManager.commitProcessingToImported(uuid)
-                            repo.updateImported(
-                                uuid = uuid,
-                                upload = result.upload,
-                                download = result.download,
-                                total = result.total,
-                                expire = result.expire,
-                            )
+                            checkNotNull(repo.queryImported(uuid)) { "Imported profile $uuid disappeared during update" }
+                            ProfileFileOps.commit(context, uuid, stage, consumePending = false) {
+                                repo.updateImported(uuid, upload = result.upload, download = result.download,
+                                    total = result.total, expire = result.expire)
+                            }
                         } else {
                             val currentPending = repo.queryPending(uuid)
                                 ?: throw IllegalArgumentException("Pending profile $uuid disappeared during commit")
-                            check(currentPending.uuid == snapshot.uuid)
-                            fileManager.commitProcessingToImported(uuid)
-                            repo.commitPending(
-                                uuid = uuid,
-                                upload = result.upload,
-                                download = result.download,
-                                total = result.total,
-                                expire = result.expire,
-                                fallbackName = autoProfileName(snapshot, result.fileName),
-                            )
+                            check(currentPending.type == snapshot.type && currentPending.source == snapshot.source &&
+                                currentPending.userAgent == snapshot.userAgent && currentPending.ageSecretKey == snapshot.ageSecretKey) {
+                                "Profile changed during validation"
+                            }
+                            ProfileFileOps.commit(context, uuid, stage, consumePending = true) {
+                                repo.commitPending(uuid, result.upload, result.download, result.total, result.expire,
+                                    autoProfileName(snapshot, result.fileName))
+                            }
                         }
                     }
                 }
-            } catch (t: Throwable) {
-                withContext(NonCancellable) { fileManager.cleanupProcessing() }
-                throw t
+            } finally {
+                AppOwnedFiles.delete(stage)
             }
+        }
+    }
+
+    internal suspend fun downloadOverride(url: String): String = withContext(Dispatchers.IO) {
+        processLock.withLock {
+            val stage = ProfileFileOps.newRequest(context)
+            try {
+                worker.process(stage, url, false, proxyResolver.resolve(requireUserToggle = false), "", "", downloadOverride = true)
+                File(stage, "content").readText()
+            } finally { AppOwnedFiles.delete(stage) }
+        }
+    }
+
+    suspend fun saveEditedFile(uuid: String, relativePath: String, newContent: String, validateYaml: Boolean) =
+        withContext(Dispatchers.IO) {
+            ProfileFileOps.prepareBundledGeodata(context)
+            processLock.withLock {
+                val sub = repo.loadRuntimeSubscription(uuid) ?: error("Profile $uuid not found")
+                val stage = repo.withProfileLock { ProfileFileOps.prepareProcessing(context, uuid, fromPending = false) }
+                try {
+                    ProfileFileOps.writeAtomically(ProfileFileOps.checkedProfileFile(stage, relativePath), newContent)
+                    if (validateYaml) validate(sub, stage, null)
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        repo.withProfileLock { ProfileFileOps.commit(context, uuid, stage, consumePending = false) {} }
+                    }
+                } finally { AppOwnedFiles.delete(stage) }
+            }
+        }
+
+    /** Override repository owns processLock through validation and publication of its store update. */
+    internal suspend fun validateOverrides(sub: Subscription, replacement: OverrideReplacement?) = withContext(Dispatchers.IO) {
+        ProfileFileOps.prepareBundledGeodata(context)
+        val stage = repo.withProfileLock { ProfileFileOps.prepareProcessing(context, sub.id, fromPending = false) }
+        try { validate(sub, stage, replacement) } finally { AppOwnedFiles.delete(stage) }
+    }
+
+    private suspend fun validate(sub: Subscription, stage: File, replacement: OverrideReplacement?) {
+        transforms.writeSnapshot(sub, stage, replacement)
+        try {
+            worker.process(stage, "", false, proxyResolver.resolve(), sub.userAgent, sub.ageSecretKey)
+        } catch (e: MishkaCoreError) {
+            throw ConfigValidationException(e.message.orEmpty().removePrefix("validate config:").trim())
         }
     }
 
@@ -189,13 +233,7 @@ class ProfileProcessor(
     }
 
     companion object {
-        /**
-         * 进程级处理锁。processing/ 是进程内单例沙箱目录，但前台 SubscriptionViewModel 与后台
-         * ProfileWorker 各自构造独立的 ProfileProcessor 实例。锁若是实例级，两个实例的 update/apply
-         * 会并发清空并复用同一个 processing/：一个订阅下载的 config 被提交进另一个订阅的
-         * imported/{uuid}/，造成「界面显示订阅 A、实际运行订阅 B」。锁必须进程级共享，真正串行化
-         * 对 processing/ 的「清空 → 下载 → 提交」全过程。
-         */
+        /** 文件发布、删除和恢复按 processLock → profileLock 获取；VPN 只取 profileLock。 */
         private val processLock = Mutex()
 
         private const val TAG = "ProfileProcessor"
@@ -210,11 +248,9 @@ class ProfileProcessor(
 
 // 与 PendingEntity 解耦：update 路径下 Pending DB 记录不存在，但仍需带字段做 commit
 internal data class PendingSnapshot(
-    val uuid: String,
-    val name: String,
     val type: ProfileType,
     val source: String,
     val userAgent: String,
     val ageSecretKey: String,
-    val interval: Long,
+    val selection: Subscription,
 )

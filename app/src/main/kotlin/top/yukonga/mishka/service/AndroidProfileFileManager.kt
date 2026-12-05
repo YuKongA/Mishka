@@ -3,6 +3,10 @@ package top.yukonga.mishka.service
 import android.content.Context
 import top.yukonga.mishka.platform.ProfileFileManager
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 class AndroidProfileFileManager(private val context: Context) : ProfileFileManager {
 
@@ -14,43 +18,33 @@ class AndroidProfileFileManager(private val context: Context) : ProfileFileManag
         ProfileFileOps.releasePending(context, uuid)
     }
 
-    override fun prepareProcessing(uuid: String): String {
-        return ProfileFileOps.prepareProcessing(context, uuid).absolutePath
-    }
+    override fun getMihomoWorkDir(): String = ProfileFileOps.getWorkDir(context).path
 
-    override fun writeProcessingConfig(workDir: String, content: String) {
-        ProfileFileOps.writeProcessingConfig(workDir, content)
+    private fun managedFile(relativePath: String): File {
+        val root = File(getMihomoWorkDir())
+        val file = File(root, relativePath)
+        require(relativePath.isNotBlank() && !File(relativePath).isAbsolute &&
+            relativePath.split('/').none { it.isEmpty() || it == "." || it == ".." } &&
+            generateSequence(file) { if (it == root) null else it.parentFile }
+                .none { Files.isSymbolicLink(it.toPath()) }) { "Invalid managed file: $relativePath" }
+        return file
     }
-
-    override fun cleanupProcessing() {
-        ProfileFileOps.cleanupProcessing(context)
-    }
-
-    override fun commitProcessingToImported(uuid: String) {
-        ProfileFileOps.commitProcessingToImported(context, uuid)
-    }
-
-    override fun getMihomoWorkDir(): String = ConfigGenerator.getWorkDir(context).absolutePath
 
     override fun readMihomoFile(relativePath: String): String? {
-        val file = File(ConfigGenerator.getWorkDir(context), relativePath)
-        return if (file.exists()) file.readText() else null
+        val file = managedFile(relativePath)
+        return if (Files.notExists(file.toPath(), NOFOLLOW_LINKS)) null else file.readText()
     }
 
     override fun writeMihomoFile(relativePath: String, content: String) {
-        ProfileFileOps.writeAtomically(File(ConfigGenerator.getWorkDir(context), relativePath), content)
+        val target = managedFile(relativePath)
+        ProfileFileOps.writeAtomically(target, content)
     }
 
     override fun backupMihomoFile(relativePath: String) {
-        val file = File(ConfigGenerator.getWorkDir(context), relativePath)
-        if (!file.exists()) return
-        val backup = File(file.parentFile, "${file.name}.bak")
-        backup.delete()
-        file.renameTo(backup)
-    }
-
-    override fun getImportedDir(uuid: String): String {
-        return ProfileFileOps.getImportedDir(context, uuid).absolutePath
+        val file = managedFile(relativePath)
+        if (Files.notExists(file.toPath(), NOFOLLOW_LINKS)) return
+        val backup = managedFile("$relativePath.bak")
+        Files.move(file.toPath(), backup.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
     }
 
     override fun getDirectoryLastModified(uuid: String, pending: Boolean): Long? {
@@ -63,10 +57,6 @@ class AndroidProfileFileManager(private val context: Context) : ProfileFileManag
 
     override fun readImportedFile(uuid: String, relativePath: String): String? {
         return ProfileFileOps.readImportedFile(context, uuid, relativePath)
-    }
-
-    override fun writeImportedFile(uuid: String, relativePath: String, content: String) {
-        ProfileFileOps.writeImportedFile(context, uuid, relativePath, content)
     }
 
     override suspend fun deleteDirs(uuid: String) {

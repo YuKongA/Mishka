@@ -1,327 +1,341 @@
 package main
 
 /*
-#include <stdlib.h>
+#include <stdint.h>
 */
 import "C"
 
 import (
 	"context"
-	"flag"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
-	"os"
-	"os/signal"
+	"net/netip"
 	"path/filepath"
-	"syscall"
-	"unsafe"
+	"sync"
 
+	"mishka_core/embedctx"
 	"github.com/metacubex/mihomo/component/age"
+	"github.com/metacubex/mihomo/component/geodata"
+	"github.com/metacubex/mihomo/component/profile/cachefile"
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/updater"
 	"github.com/metacubex/mihomo/config"
 	Const "github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
-	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/listener/inner"
+	"github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/ntp/ntp"
 	"github.com/metacubex/mihomo/tunnel"
-	"go.yaml.in/yaml/v3"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+	"golang.org/x/sys/unix"
 )
 
-// dlopen + dlsym 进入点：解析 -d / -f / --override-json / --secret / --ext-ctl，启动 hub 后阻塞等信号。
-// argv[0] 透传 binary 路径作占位；返回值即进程退出码。
-//
-//export mihomoEntry
-func mihomoEntry(argc C.int, argv **C.char) C.int {
-	args := make([]string, int(argc))
-	if argc > 0 && argv != nil {
-		arr := unsafe.Slice(argv, int(argc))
-		for i, p := range arr {
-			args[i] = C.GoString(p)
-		}
-	}
-	os.Args = args
-	return C.int(runMihomo())
+type vpnRequest struct {
+	WorkDir            string          `json:"workDir"`
+	Override           json.RawMessage `json:"override"`
+	TransformPath      string          `json:"transformPath"`
+	AgeSecretKey       string          `json:"ageSecretKey"`
+	ExternalController string          `json:"externalController"`
+	FallbackSecret     string          `json:"fallbackSecret"`
+	Gateway            string          `json:"gateway"`
+	SystemDNS          []string        `json:"systemDns"`
+	NetworkHandle      int64           `json:"networkHandle"`
 }
 
-func runMihomo() int {
-	// 独立 FlagSet 避开 mishka_core 其他文件可能注册到 flag.CommandLine 的 flag。
-	fs := flag.NewFlagSet("mihomo", flag.ExitOnError)
-	var (
-		homeDir             string
-		configFile          string
-		secret              string
-		externalController  string
-		overrideJSON        string
-		transformPath       string
-		preferTransformPort bool
-		ageSecretKey        string
-		vpnGateway          string
-		vpnHTTPFD           int
-		vpnPlatformSocket   string
-		vpnReadyFile        string
-		rootDNS             bool
-		rootDNSPort         int
-		startupStatusFile   string
-	)
-	fs.StringVar(&homeDir, "d", "", "set configuration directory")
-	fs.StringVar(&configFile, "f", "", "specify configuration file")
-	fs.StringVar(&overrideJSON, "override-json", "", "path to a JSON file whose fields override the parsed RawConfig")
-	fs.StringVar(&transformPath, "transform", "", "path to a JSON subscription transform applied before parsing")
-	fs.BoolVar(&preferTransformPort, "prefer-transform-mixed-port", false, "let the transformed configuration's mixed-port override the runtime fallback")
-	fs.StringVar(&secret, "secret", "", "override RESTful API secret")
-	fs.StringVar(&externalController, "ext-ctl", "", "override external controller address")
-	fs.StringVar(&ageSecretKey, "age-secret-key", "", "age secret key to decrypt age-armor encrypted configuration")
-	fs.Func("system-dns", "comma-separated numeric system DNS socket addresses; empty clears", updateSystemDNSCommaList)
-	fs.StringVar(&vpnGateway, "vpn-gateway", "", "VPN Builder IPv4 prefix and optional IPv6 prefix")
-	fs.IntVar(&vpnHTTPFD, "vpn-http-fd", -1, "inherited loopback HTTP listener fd")
-	fs.StringVar(&vpnPlatformSocket, "vpn-platform-socket", "", "Android VPN platform abstract socket")
-	fs.StringVar(&vpnReadyFile, "vpn-ready-file", "", "publish VPN readiness after listeners start")
-	fs.BoolVar(&rootDNS, "root-dns", false, "serve transparent ROOT DNS on localhost")
-	fs.IntVar(&rootDNSPort, "root-dns-port", 15353, "localhost port for ROOT DNS listener")
-	fs.StringVar(&startupStatusFile, "startup-status-file", "", "path to publish JSON startup progress")
-	if err := fs.Parse(os.Args[1:]); err != nil {
-		return 2
+type vpnSession struct {
+	ctx            context.Context
+	cancel         context.CancelFunc
+	networkVersion uint64
+	started        bool
+	ready          bool
+	starting       sync.WaitGroup
+	once           sync.Once
+	cfg            *config.Config
+	applied        bool
+	tun, http      io.Closer
+	systemListener *ownedListener
+	controller     *vpnController
+	geo            sync.WaitGroup
+}
+
+var sessions struct {
+	sync.Mutex
+	current *vpnSession
+}
+
+// Reserve before queuing work: Stop can invalidate a reservation before the
+// start thread reaches JNI. Kotlin waits for that thread before reserving again.
+//
+//export mishkaPrepareVPN
+func mishkaPrepareVPN() C.int {
+	sessions.Lock()
+	defer sessions.Unlock()
+	if sessions.current != nil {
+		return 0
 	}
-	if rootDNS && (rootDNSPort < 1 || rootDNSPort > 65535) {
-		fmt.Fprintln(os.Stderr, "invalid root-dns-port")
-		return 2
-	}
-	if rootDNS {
-		invalid := false
-		fs.Visit(func(f *flag.Flag) {
-			switch f.Name {
-			case "vpn-gateway", "vpn-http-fd", "vpn-platform-socket", "vpn-ready-file":
-				invalid = true
+	ctx, cancel := context.WithCancel(context.Background())
+	sessions.current = &vpnSession{ctx: ctx, cancel: cancel, networkVersion: networkVersion()}
+	return 1
+}
+
+//export mishkaStartVPN
+func mishkaStartVPN(request *C.char, tunFD C.int, httpFD C.int, callbacks C.uintptr_t) *C.char {
+	return guardString(func() string {
+		sessions.Lock()
+		s := sessions.current
+		if s == nil || s.started || s.ctx.Err() != nil {
+			sessions.Unlock()
+			return "error: no pending VPN start"
+		}
+		s.started = true
+		s.starting.Add(1)
+		sessions.Unlock()
+		defer func() {
+			s.starting.Done()
+			sessions.Lock()
+			ready := s.ready
+			sessions.Unlock()
+			if !ready {
+				s.stop()
 			}
-		})
-		if invalid {
-			fmt.Fprintln(os.Stderr, "root-dns cannot be combined with VPN flags")
-			return 1
+		}()
+		var r vpnRequest
+		if err := json.Unmarshal([]byte(C.GoString(request)), &r); err != nil {
+			return "error: request: " + err.Error()
 		}
-	}
-
-	vpnMode := vpnGateway != ""
-	var vpnListener net.Listener
-	if vpnHTTPFD >= 0 {
-		var err error
-		vpnListener, err = takeVPNHTTPListener(vpnHTTPFD)
+		secret, err := s.start(r, int(tunFD), int(httpFD), uintptr(callbacks))
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
+			return "error: " + err.Error()
 		}
-		defer vpnListener.Close()
-		if !vpnMode {
-			fmt.Fprintln(os.Stderr, "vpn-http-fd requires vpn-gateway")
-			return 1
+		sessions.Lock()
+		defer sessions.Unlock()
+		if s.ctx.Err() != nil {
+			return "error: start cancelled"
 		}
-	}
-	if vpnMode && vpnPlatformSocket != "" {
-		platform, err := configureVPNPlatform(vpnPlatformSocket)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "configure VPN platform:", err)
-			return 1
-		}
-		defer platform.Close()
-	}
-	if vpnMode && vpnReadyFile != "" {
-		if err := os.Remove(vpnReadyFile); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintln(os.Stderr, "clear VPN readiness:", err)
-			return 1
-		}
-		defer os.Remove(vpnReadyFile)
-	}
-	reporter := newStartupReporter(startupStatusFile)
-	defer reporter.Close()
-	registerSystemDNSRoute()
+		s.ready = true
+		return "ok: " + secret
+	})
+}
 
-	// 任何意外走系统 resolver 的代码路径立刻自爆，方便定位（mihomo 应当全程用自己的 DNS 栈）。
-	net.DefaultResolver.PreferGo = true
-	net.DefaultResolver.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-		fmt.Fprintln(os.Stderr, "panic: net.DefaultResolver.Dial should never be called")
-		os.Exit(2)
-		return nil, nil
+//export mishkaStopVPN
+func mishkaStopVPN() {
+	sessions.Lock()
+	s := sessions.current
+	if s != nil {
+		s.cancel()
 	}
+	sessions.Unlock()
+	if s != nil {
+		s.stop()
+	}
+}
 
-	if overrideJSON != "" {
-		config.OverrideJSONPath = overrideJSON
-	}
-
-	// age armor 加密的订阅配置在磁盘上保持加密，运行时用此密钥解密（hub.Parse 内部调
-	// config.UnmarshalRawConfig → age.DecryptBytes 读全局密钥）；SIGHUP reload 也持续生效。
-	if ageSecretKey != "" {
-		age.SetGlobalSecretKeys(ageSecretKey)
-	}
-
-	if homeDir != "" {
-		if !filepath.IsAbs(homeDir) {
-			cwd, _ := os.Getwd()
-			homeDir = filepath.Join(cwd, homeDir)
-		}
-		Const.SetHomeDir(homeDir)
-	}
-
-	if configFile == "" {
-		configFile = filepath.Join(Const.Path.HomeDir(), Const.Path.Config())
-	} else if !filepath.IsAbs(configFile) {
-		cwd, _ := os.Getwd()
-		configFile = filepath.Join(cwd, configFile)
-	}
-	Const.SetConfig(configFile)
-
-	if err := config.Init(Const.Path.HomeDir()); err != nil {
-		fmt.Fprintln(os.Stderr, "init config dir:", err)
-		return 1
-	}
-
-	configBytes, err := os.ReadFile(configFile)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "read config:", err)
-		return 1
-	}
-
-	var options []hub.Option
-	var vpnTUNFD int
-	if rootDNS {
-		options = append(options, rootDNSOption)
-	}
-	if vpnMode {
-		option, err := vpnGatewayOption(vpnGateway)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		options = append(options, option)
-		options = append(options, func(cfg *config.Config) {
-			if vpnTUNFD == 0 {
-				vpnTUNFD = cfg.General.Tun.FileDescriptor
+func (s *vpnSession) stop() {
+	s.cancel()
+	s.once.Do(func() {
+		// 启动中的 provider 也可能在等内层连接，必须先断开再等启动返回。
+		closeTrackedConnections()
+		s.starting.Wait()
+		if s.started {
+			setCallbacks(nil, 0)
+			tunnel.OnSuspend()
+			if s.controller != nil {
+				s.controller.close()
 			}
-			cfg.General.Tun.FileDescriptor = vpnTUNFD
-		})
-	}
-	if externalController != "" {
-		options = append(options, hub.WithExternalController(externalController))
-	}
-	if secret != "" {
-		options = append(options, hub.WithSecret(secret))
-	}
-
-	if transformPath != "" {
-		reporter.SetStage(stageTransforming, "")
-		if configBytes, err = applyTransformFile(configBytes, transformPath, ageSecretKey); err != nil {
-			fmt.Fprintln(os.Stderr, "apply transform:", err)
-			return 1
-		}
-		if preferTransformPort {
-			// override.run.json 的默认端口只负责兜底；脚本若显式设置端口，
-			// 在 Parse 完成后、listener 创建前恢复它，且不重复执行脚本。
-			port, portErr := transformedMixedPort(configBytes)
-			if portErr != nil {
-				fmt.Fprintln(os.Stderr, "inspect transformed mixed-port:", portErr)
-				return 1
+			if s.http != nil {
+				_ = s.http.Close()
 			}
-			if port > 0 {
-				options = append(options, func(cfg *config.Config) { cfg.General.MixedPort = port })
+			if s.systemListener != nil {
+				_ = s.systemListener.Close()
 			}
-		}
-	}
-	defer func() {
-		if vpnTUNFD > 0 {
-			_ = syscall.Close(vpnTUNFD)
-		}
-	}()
-	defer executor.Shutdown()
-	reporter.PrepareGeoTotal(configBytes, overrideJSON, ageSecretKey)
-	reporter.SetStage(stageParsing, "")
-	initialOptions := append(append([]hub.Option(nil), options...), reporter.ConfigOption())
-	if err := hub.Parse(configBytes, initialOptions...); err != nil {
-		fmt.Fprintln(os.Stderr, "Parse config:", err)
-		return 1
-	}
-	var rootServer *rootDNSServer
-	var rootErrors <-chan error
-	if rootDNS {
-		reporter.SetStage(stageStartingDNS, "")
-		rootServer, err = startRootDNS(rootDNSPort)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "start ROOT DNS:", err)
-			return 1
-		}
-		defer rootServer.Close()
-		rootErrors = rootServer.errors
-		log.Infoln("[ROOT] Transparent DNS listening on localhost:%d", rootDNSPort)
-	}
-	if vpnMode && !listener.TunListenerReady() {
-		fmt.Fprintln(os.Stderr, "VPN TUN listener did not start")
-		return 1
-	}
-	if vpnListener != nil {
-		proxy, err := startVPNHTTPListener(vpnListener, tunnel.Tunnel)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		defer proxy.Close()
-		log.Infoln("[VPN] System HTTP proxy listening at: %s", proxy.Address())
-	}
-	if vpnMode && vpnReadyFile != "" {
-		if err := os.WriteFile(vpnReadyFile, []byte("ready"), 0600); err != nil {
-			fmt.Fprintln(os.Stderr, "publish VPN readiness:", err)
-			return 1
-		}
-	}
-	reporter.SetStage(stageReady, "")
-	reporter.Close()
-
-	if updater.GeoAutoUpdate() {
-		updater.RegisterGeoUpdater()
-	}
-
-	termSig := make(chan os.Signal, 1)
-	hupSig := make(chan os.Signal, 1)
-	signal.Notify(termSig, syscall.SIGINT, syscall.SIGTERM)
-	signal.Notify(hupSig, syscall.SIGHUP)
-
-	defer signal.Stop(termSig)
-	defer signal.Stop(hupSig)
-	for {
-		select {
-		case <-termSig:
-			return 0
-		case err := <-rootErrors:
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		case <-hupSig:
-			reload := func() error { return hub.Parse(configBytes, options...) }
-			var err error
-			if rootServer != nil {
-				err = rootServer.Reload(reload)
-			} else {
-				err = reload()
+			if s.tun != nil {
+				_ = s.tun.Close()
 			}
-			if err != nil {
-				log.Errorln("Reload config: %s", err.Error())
-				if vpnMode || rootDNS {
-					return 1
+			if s.applied {
+				listener.ReCreateMixed(0, tunnel.Tunnel)
+				listener.ReCreateHTTP(0, tunnel.Tunnel)
+				listener.ReCreateSocks(0, tunnel.Tunnel)
+				ntp.ReCreateNTPService("", 0, "", nil, false)
+			}
+			s.geo.Wait()
+			if s.cfg != nil {
+				destroyProviders(s.cfg)
+			}
+			embedctx.Drain()
+			inner.New(nil)
+			statistic.DefaultManager.ResetStatistic()
+			if s.cfg != nil {
+				seen := make(map[Const.Proxy]struct{})
+				closeProxy := func(p Const.Proxy) {
+					if _, ok := seen[p]; !ok {
+						seen[p] = struct{}{}
+						_ = p.Close()
+					}
+				}
+				for _, p := range s.cfg.Proxies {
+					closeProxy(p)
+				}
+				for _, provider := range s.cfg.Providers {
+					for _, p := range provider.Proxies() {
+						closeProxy(p)
+					}
 				}
 			}
-			if vpnMode && !listener.TunListenerReady() {
-				fmt.Fprintln(os.Stderr, "VPN TUN listener did not restart")
-				return 1
+			systemDNSState.Lock()
+			if s.applied {
+				resolver.StoreFakePoolState()
+				resolver.ResetConnection()
 			}
+			resolver.WithConfigLock(func() {
+				resolver.DefaultHostMapper, resolver.DefaultResolver, resolver.DirectHostResolver, resolver.ProxyServerHostResolver, resolver.DefaultService = nil, nil, nil, nil, nil
+			})
+			systemDNSState.initialized = false
+			systemDNSState.Unlock()
+			tunnel.UpdateRules(nil, nil, nil)
+			tunnel.UpdateProxies(nil, nil)
+			age.SetGlobalSecretKeys()
+			resetProfileCache()
 		}
-	}
+		sessions.Lock()
+		sessions.current = nil
+		sessions.Unlock()
+	})
 }
 
-func transformedMixedPort(configBytes []byte) (int, error) {
-	var config struct {
-		MixedPort int `yaml:"mixed-port"`
+func closeTrackedConnections() {
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { _ = c.Close(); return true })
+}
+
+func resetProfileCache() { cachefile.Retire(); geodata.Retire() }
+
+func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (string, error) {
+	if tunFD < 0 || callbacks == 0 {
+		return "", errors.New("missing VPN descriptor or callbacks")
 	}
-	if err := yaml.Unmarshal(configBytes, &config); err != nil {
-		return 0, err
+	// sing-tun reserves fd zero for creating a device. Normalize a valid zero
+	// descriptor without touching the caller's copy.
+	if tunFD == 0 {
+		fd, err := unix.FcntlInt(0, unix.F_DUPFD_CLOEXEC, 3)
+		if err != nil {
+			return "", fmt.Errorf("duplicate TUN fd: %w", err)
+		}
+		defer unix.Close(fd)
+		tunFD = fd
 	}
-	if config.MixedPort < 1 || config.MixedPort > 65535 {
-		return 0, nil
+	var st unix.Stat_t
+	if err := unix.Fstat(tunFD, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFCHR {
+		return "", errors.New("invalid VPN TUN descriptor")
 	}
-	return config.MixedPort, nil
+	controller, err := netip.ParseAddrPort(r.ExternalController)
+	if err != nil || controller.Port() == 0 || !controller.Addr().IsLoopback() {
+		return "", errors.New("controller must be a numeric loopback address and port")
+	}
+	gateway, err := vpnGatewayOption(r.Gateway)
+	if err != nil {
+		return "", err
+	}
+	if err := checkWorkDir(r.WorkDir); err != nil {
+		return "", err
+	}
+	if httpFD >= 0 {
+		if accepting, err := unix.GetsockoptInt(httpFD, unix.SOL_SOCKET, unix.SO_ACCEPTCONN); err != nil || accepting == 0 {
+			return "", errors.New("system HTTP fd is not listening")
+		}
+		dup, err := unix.FcntlInt(uintptr(httpFD), unix.F_DUPFD_CLOEXEC, 3)
+		if err != nil {
+			return "", fmt.Errorf("duplicate system HTTP fd: %w", err)
+		}
+		l, err := takeVPNHTTPListener(dup)
+		if err != nil {
+			return "", err
+		}
+		s.systemListener = ownListener(l)
+	}
+	installPlatformHooks()
+	setCallbacks(s.ctx, callbacks)
+	embedctx.Set(s.ctx)
+	if err := updateNetwork(r.SystemDNS, r.NetworkHandle, &s.networkVersion); err != nil {
+		return "", err
+	}
+	Const.SetHomeDir(r.WorkDir)
+	Const.SetConfig(filepath.Join(r.WorkDir, "config.yaml"))
+	if r.AgeSecretKey != "" {
+		age.SetGlobalSecretKeys(r.AgeSecretKey)
+	}
+	data, err := readTransformedConfig(r.WorkDir, r.TransformPath, r.AgeSecretKey)
+	if err != nil {
+		return "", fmt.Errorf("transform: %w", err)
+	}
+	raw, err := compileRaw(data, r.Override, r.WorkDir)
+	if err != nil {
+		return "", fmt.Errorf("compile: %w", err)
+	}
+	raw.ExternalController = controller.String()
+	if raw.Secret == "" {
+		raw.Secret = r.FallbackSecret
+	}
+	if raw.Secret == "" {
+		return "", errors.New("empty controller secret")
+	}
+	if err = s.ctx.Err(); err != nil {
+		return "", err
+	}
+	if cachefile.Cache().DB == nil {
+		return "", errors.New("open profile cache.db failed")
+	}
+	cfg, err := config.ParseRawConfig(raw)
+	if err != nil {
+		return "", fmt.Errorf("parse config: %w", err)
+	}
+	s.cfg = cfg
+	gateway(cfg)
+	if err = s.ctx.Err(); err != nil {
+		return "", err
+	}
+	s.applyConfig(cfg)
+	if err = s.ctx.Err(); err != nil {
+		return "", err
+	}
+	ports := listener.GetPorts()
+	if ports.MixedPort != raw.MixedPort || ports.Port != raw.Port || ports.SocksPort != raw.SocksPort {
+		return "", errors.New("bind configured proxy port failed")
+	}
+	opts := cfg.General.Tun
+	opts.Enable, opts.FileDescriptor = true, tunFD
+	tun, err := sing_tun.New(opts, tunnel.Tunnel)
+	if err != nil {
+		return "", fmt.Errorf("start TUN: %w", err)
+	}
+	s.tun = tun
+	if s.systemListener != nil {
+		h, err := startVPNHTTPListener(s.systemListener, tunnel.Tunnel)
+		if err != nil {
+			return "", err
+		}
+		s.http = h
+	}
+	l, err := net.Listen("tcp", controller.String())
+	if err != nil {
+		return "", fmt.Errorf("bind controller: %w", err)
+	}
+	route.SetEmbedMode(true)
+	s.controller = serveController(s.ctx, l, raw.Secret, route.Cors(cfg.Controller.Cors))
+	if err := s.controller.authenticate(s.ctx, raw.Secret); err != nil {
+		return "", fmt.Errorf("controller readiness: %w", err)
+	}
+	if updater.GeoAutoUpdate() {
+		s.geo.Add(1)
+		go func() { defer s.geo.Done(); updater.RunGeoUpdater(s.ctx) }()
+	}
+	return raw.Secret, nil
+}
+
+func (s *vpnSession) applyConfig(cfg *config.Config) {
+	s.applied = true
+	executor.ApplyConfig(cfg, true)
 }

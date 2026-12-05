@@ -5,12 +5,6 @@ project(mishka)
 set(MISHKA_C_OPTS -Os -fvisibility=hidden -ffunction-sections -fdata-sections)
 set(MISHKA_LINK_OPTS -Wl,--gc-sections -Wl,--strip-all -Wl,--exclude-libs,ALL)
 
-# libmishka.so：fork+exec 与子进程判活的 JNI 实现（Android ProcessBuilder 会关掉 TUN fd）
-add_library(mishka SHARED process_helper.c)
-target_link_libraries(mishka PRIVATE log)
-target_compile_options(mishka PRIVATE ${MISHKA_C_OPTS})
-target_link_options(mishka PRIVATE ${MISHKA_LINK_OPTS})
-
 # libmihomo.so（IMPORTED）：cgo c-shared
 set(MIHOMO_CORE_DIR "${CMAKE_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
 add_library(mihomo_imported SHARED IMPORTED)
@@ -19,18 +13,8 @@ set_target_properties(mihomo_imported PROPERTIES
         IMPORTED_SONAME "libmihomo.so")
 
 # libmishka_jni.so：薄 JNI 桥
-add_library(mishka_jni SHARED mishka_jni.c)
+add_library(mishka_jni SHARED mishka_jni.c vpn_jni.c)
 target_include_directories(mishka_jni PRIVATE "${MIHOMO_CORE_DIR}")
 target_link_libraries(mishka_jni PRIVATE log mihomo_imported)
 target_compile_options(mishka_jni PRIVATE ${MISHKA_C_OPTS})
 target_link_options(mishka_jni PRIVATE ${MISHKA_LINK_OPTS})
-
-# libmihomo_runner.so：薄 PIE 可执行 wrapper
-add_executable(mihomo_runner mihomo_wrapper.c)
-target_link_libraries(mihomo_runner PRIVATE log dl)
-set_target_properties(mihomo_runner PROPERTIES
-        OUTPUT_NAME "mihomo_runner"
-        PREFIX "lib"
-        SUFFIX ".so")
-target_compile_options(mihomo_runner PRIVATE ${MISHKA_C_OPTS} -fPIE)
-target_link_options(mihomo_runner PRIVATE ${MISHKA_LINK_OPTS} -pie -Wl,-z,now -Wl,-z,relro)

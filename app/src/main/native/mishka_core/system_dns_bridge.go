@@ -6,9 +6,9 @@ package main
 import "C"
 
 //export mishkaUpdateSystemDNS
-func mishkaUpdateSystemDNS(cServers *C.char) *C.char {
+func mishkaUpdateSystemDNS(cServers *C.char, networkHandle C.longlong) *C.char {
 	return guardString(func() string {
-		if err := updateSystemDNSCommaList(C.GoString(cServers)); err != nil {
+		if err := updateSystemDNSCommaList(C.GoString(cServers), int64(networkHandle)); err != nil {
 			return "error: " + err.Error()
 		}
 		return "ok"

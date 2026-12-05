@@ -1,0 +1,712 @@
+--- a/listener/http/server.go
++++ b/listener/http/server.go
+@@ -3,7 +3,9 @@
+ import (
+ 	"context"
+ 	"errors"
++	"mishka_core/embedctx"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/adapter/inbound"
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -20,7 +22,7 @@
+ type Listener struct {
+ 	listener net.Listener
+ 	addr     string
+-	closed   bool
++	closed   atomic.Bool
+ }
+ 
+ // RawAddress implements C.Listener
+@@ -35,7 +37,7 @@
+ 
+ // Close implements C.Listener
+ func (l *Listener) Close() error {
+-	l.closed = true
++	l.closed.Store(true)
+ 	return l.listener.Close()
+ }
+ 
+@@ -124,11 +126,18 @@
+ 		addr:     config.Listen,
+ 	}
+ 
++	session := embedctx.Current()
++	loopDone, ok := embedctx.Enter()
++	if !ok {
++		l.Close()
++		return nil, context.Canceled
++	}
+ 	go func() {
++		defer loopDone()
+ 		for {
+ 			conn, err := hl.listener.Accept()
+ 			if err != nil {
+-				if hl.closed {
++				if hl.closed.Load() {
+ 					break
+ 				}
+ 				continue
+@@ -144,7 +153,17 @@
+ 					store = authStore.Nil
+ 				}
+ 			}
+-			go HandleConn(conn, tunnel, store, additions...)
++			done, ok := embedctx.Enter()
++			if !ok {
++				conn.Close()
++				continue
++			}
++			go func() {
++				defer done()
++				stop := context.AfterFunc(session, func() { conn.Close() })
++				defer stop()
++				HandleConn(conn, tunnel, store, additions...)
++			}()
+ 		}
+ 	}()
+ 
+--- a/listener/listener.go
++++ b/listener/listener.go
+@@ -489,6 +489,7 @@
+ 	mixedUDPLister, err = socks.NewUDP(addr, tunnel)
+ 	if err != nil {
+ 		mixedListener.Close()
++		mixedListener = nil
+ 		return
+ 	}
+ 
+--- a/listener/mixed/mixed.go
++++ b/listener/mixed/mixed.go
+@@ -3,7 +3,9 @@
+ import (
+ 	"context"
+ 	"errors"
++	"mishka_core/embedctx"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/adapter/inbound"
+ 	N "github.com/metacubex/mihomo/common/net"
+@@ -26,7 +28,7 @@
+ type Listener struct {
+ 	listener net.Listener
+ 	addr     string
+-	closed   bool
++	closed   atomic.Bool
+ }
+ 
+ // RawAddress implements C.Listener
+@@ -41,7 +43,7 @@
+ 
+ // Close implements C.Listener
+ func (l *Listener) Close() error {
+-	l.closed = true
++	l.closed.Store(true)
+ 	return l.listener.Close()
+ }
+ 
+@@ -119,11 +121,18 @@
+ 		listener: l,
+ 		addr:     config.Listen,
+ 	}
++	session := embedctx.Current()
++	loopDone, ok := embedctx.Enter()
++	if !ok {
++		l.Close()
++		return nil, context.Canceled
++	}
+ 	go func() {
++		defer loopDone()
+ 		for {
+ 			c, err := ml.listener.Accept()
+ 			if err != nil {
+-				if ml.closed {
++				if ml.closed.Load() {
+ 					break
+ 				}
+ 				continue
+@@ -138,7 +147,17 @@
+ 					store = authStore.Nil
+ 				}
+ 			}
+-			go handleConn(c, tunnel, store, additions...)
++			done, ok := embedctx.Enter()
++			if !ok {
++				c.Close()
++				continue
++			}
++			go func() {
++				defer done()
++				stop := context.AfterFunc(session, func() { c.Close() })
++				defer stop()
++				handleConn(c, tunnel, store, additions...)
++			}()
+ 		}
+ 	}()
+ 
+--- /dev/null
++++ b/listener/sing_tun/borrowed_fd_test.go
+@@ -0,0 +1,34 @@
++//go:build android
++
++package sing_tun
++
++import (
++	tun "github.com/metacubex/sing-tun"
++	"os"
++	"testing"
++)
++
++func TestClosingTunLeavesBorrowedVPNDescriptorOpen(t *testing.T) {
++	r, w, err := os.Pipe()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer r.Close()
++	defer w.Close()
++	for _, b := range []byte{7, 9} {
++		d, err := tunNew(tun.Options{FileDescriptor: int(r.Fd())})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if err = d.Close(); err != nil {
++			t.Fatal(err)
++		}
++		if _, err = w.Write([]byte{b}); err != nil {
++			t.Fatal(err)
++		}
++		var buf [1]byte
++		if _, err = r.Read(buf[:]); err != nil || buf[0] != b {
++			t.Fatalf("borrowed fd: got %v, err %v", buf, err)
++		}
++	}
++}
+--- a/listener/sing_tun/dns.go
++++ b/listener/sing_tun/dns.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"mishka_core/embedctx"
+ 	"net"
+ 	"net/netip"
+ 	"sync"
+@@ -28,6 +29,17 @@
+ }
+ 
+ func (h *ListenerHandler) NewConnection(ctx context.Context, conn net.Conn, metadata M.Metadata) error {
++	done, ok := embedctx.Enter()
++	if !ok || ctx.Err() != nil {
++		if ok {
++			done()
++		}
++		conn.Close()
++		return context.Canceled
++	}
++	defer done()
++	stop := context.AfterFunc(ctx, func() { conn.Close() })
++	defer stop()
+ 	if h.ShouldHijackDns(metadata.Destination.AddrPort()) {
+ 		log.Debugln("[DNS] hijack tcp:%s", metadata.Destination.String())
+ 		return resolver.RelayDnsConn(ctx, conn, resolver.DefaultDnsReadTimeout)
+@@ -44,13 +56,29 @@
+ 			RearHeadroom:  network.CalculateRearHeadroom(writer),
+ 			MTU:           resolver.SafeDnsPacketSize,
+ 		}
+-		go relayDnsPacket(ctx, buffer, rwOptions, metadata.Destination, nil, &writer)
++		done, ok := embedctx.Enter()
++		if !ok {
++			buffer.Release()
++			return
++		}
++		go func() { defer done(); relayDnsPacket(ctx, buffer, rwOptions, metadata.Destination, nil, &writer) }()
+ 		return
+ 	}
+ 	h.ListenerHandler.NewPacket(ctx, key, buffer, metadata, init)
+ }
+ 
+ func (h *ListenerHandler) NewPacketConnection(ctx context.Context, conn network.PacketConn, metadata M.Metadata) error {
++	done, ok := embedctx.Enter()
++	if !ok || ctx.Err() != nil {
++		if ok {
++			done()
++		}
++		conn.Close()
++		return context.Canceled
++	}
++	defer done()
++	stop := context.AfterFunc(ctx, func() { conn.Close() })
++	defer stop()
+ 	if h.ShouldHijackDns(metadata.Destination.AddrPort()) {
+ 		log.Debugln("[DNS] hijack udp:%s from %s", metadata.Destination.String(), metadata.Source.String())
+ 		defer func() { _ = conn.Close() }()
+@@ -96,7 +124,12 @@
+ 				}
+ 				return err
+ 			}
+-			go relayDnsPacket(ctx, readBuff, rwOptions, dest, &mutex, &writer)
++			done, ok := embedctx.Enter()
++			if !ok {
++				readBuff.Release()
++				return context.Canceled
++			}
++			go func() { defer done(); relayDnsPacket(ctx, readBuff, rwOptions, dest, &mutex, &writer) }()
+ 		}
+ 		return nil
+ 	}
+--- a/listener/sing_tun/server.go
++++ b/listener/sing_tun/server.go
+@@ -1,8 +1,8 @@
+ package sing_tun
+ 
+ import (
+-	"context"
+ 	"fmt"
++	"mishka_core/embedctx"
+ 	"io"
+ 	"net"
+ 	"net/netip"
+@@ -140,7 +140,7 @@
+ 			inbound.WithSpecialRules(""),
+ 		}
+ 	}
+-	ctx := context.TODO()
++	ctx := embedctx.Current()
+ 	rpTunnel := tunnel.(P.Tunnel)
+ 	if options.GSOMaxSize == 0 {
+ 		options.GSOMaxSize = 65536
+@@ -157,7 +157,7 @@
+ 	if options.FileDescriptor > 0 {
+ 		if tunnelName, err := getTunnelName(int32(options.FileDescriptor)); err == nil {
+ 			tunName = tunnelName // sing-tun must have the truth tun interface name even it from a fd
+-			//forwarderBindInterface = true
++			forwarderBindInterface = true
+ 			log.Debugln("[TUN] use tun name %s for fd %d", tunnelName, options.FileDescriptor)
+ 		} else {
+ 			log.Warnln("[TUN] get tun name failed for fd %d, fallback to use tun interface name %s", options.FileDescriptor, tunName)
+@@ -514,11 +514,11 @@
+ 		return
+ 	}
+ 
++	l.tunStack = tunStack
+ 	err = tunStack.Start()
+ 	if err != nil {
+ 		return
+ 	}
+-	l.tunStack = tunStack
+ 
+ 	if l.autoRedirect != nil {
+ 		if len(l.options.RouteAddressSet) > 0 && len(l.routeAddressSet) == 0 {
+--- a/listener/sing_tun/server_notwindows.go
++++ b/listener/sing_tun/server_notwindows.go
+@@ -4,8 +4,21 @@
+ 
+ import (
+ 	tun "github.com/metacubex/sing-tun"
++	"golang.org/x/sys/unix"
+ )
+ 
+ func tunNew(options tun.Options) (tun.Tun, error) {
+-	return tun.New(options)
++	if options.FileDescriptor <= 0 {
++		return tun.New(options)
++	}
++	fd, err := unix.FcntlInt(uintptr(options.FileDescriptor), unix.F_DUPFD_CLOEXEC, 3)
++	if err != nil {
++		return nil, err
++	}
++	options.FileDescriptor = fd
++	dev, err := tun.New(options)
++	if err != nil {
++		_ = unix.Close(fd)
++	}
++	return dev, err
+ }
+--- a/listener/socks/tcp.go
++++ b/listener/socks/tcp.go
+@@ -3,8 +3,10 @@
+ import (
+ 	"context"
+ 	"errors"
++	"mishka_core/embedctx"
+ 	"io"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/adapter/inbound"
+ 	N "github.com/metacubex/mihomo/common/net"
+@@ -25,7 +27,7 @@
+ type Listener struct {
+ 	listener net.Listener
+ 	addr     string
+-	closed   bool
++	closed   atomic.Bool
+ }
+ 
+ // RawAddress implements C.Listener
+@@ -40,7 +42,7 @@
+ 
+ // Close implements C.Listener
+ func (l *Listener) Close() error {
+-	l.closed = true
++	l.closed.Store(true)
+ 	return l.listener.Close()
+ }
+ 
+@@ -122,11 +124,18 @@
+ 		listener: l,
+ 		addr:     config.Listen,
+ 	}
++	session := embedctx.Current()
++	loopDone, ok := embedctx.Enter()
++	if !ok {
++		l.Close()
++		return nil, context.Canceled
++	}
+ 	go func() {
++		defer loopDone()
+ 		for {
+ 			c, err := l.Accept()
+ 			if err != nil {
+-				if sl.closed {
++				if sl.closed.Load() {
+ 					break
+ 				}
+ 				continue
+@@ -141,7 +150,17 @@
+ 					store = authStore.Nil
+ 				}
+ 			}
+-			go handleSocks(c, tunnel, store, additions...)
++			done, ok := embedctx.Enter()
++			if !ok {
++				c.Close()
++				continue
++			}
++			go func() {
++				defer done()
++				stop := context.AfterFunc(session, func() { c.Close() })
++				defer stop()
++				handleSocks(c, tunnel, store, additions...)
++			}()
+ 		}
+ 	}()
+ 
+--- a/listener/socks/udp.go
++++ b/listener/socks/udp.go
+@@ -2,7 +2,9 @@
+ 
+ import (
+ 	"context"
++	"mishka_core/embedctx"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/adapter/inbound"
+ 	N "github.com/metacubex/mihomo/common/net"
+@@ -16,7 +18,7 @@
+ type UDPListener struct {
+ 	packetConn net.PacketConn
+ 	addr       string
+-	closed     bool
++	closed     atomic.Bool
+ }
+ 
+ // RawAddress implements C.Listener
+@@ -31,7 +33,7 @@
+ 
+ // Close implements C.Listener
+ func (l *UDPListener) Close() error {
+-	l.closed = true
++	l.closed.Store(true)
+ 	return l.packetConn.Close()
+ }
+ 
+@@ -60,14 +62,20 @@
+ 		addr:       config.Listen,
+ 	}
+ 	conn := N.NewEnhancePacketConn(l)
++	loopDone, ok := embedctx.Enter()
++	if !ok {
++		l.Close()
++		return nil, context.Canceled
++	}
+ 	go func() {
++		defer loopDone()
+ 		for {
+ 			data, put, remoteAddr, err := conn.WaitReadFrom()
+ 			if err != nil {
+ 				if put != nil {
+ 					put()
+ 				}
+-				if sl.closed {
++				if sl.closed.Load() {
+ 					break
+ 				}
+ 				continue
+--- a/tunnel/tunnel.go
++++ b/tunnel/tunnel.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"mishka_core/embedctx"
+ 	"net"
+ 	"net/netip"
+ 	"path/filepath"
+@@ -40,7 +41,7 @@
+ var (
+ 	status        = atomic.NewInt32Enum(Suspend)
+ 	udpInit       sync.Once
+-	udpQueues     []chan C.PacketAdapter
++	udpQueues     []chan queuedPacket
+ 	natTable      = nat.New()
+ 	rules         []C.Rule
+ 	listeners     = make(map[string]C.InboundListener)
+@@ -70,6 +71,10 @@
+ 	ruleUpdateCallback = utils.NewCallback[P.RuleProvider]()
+ )
+ 
++type queuedPacket struct {
++	packet C.PacketAdapter
++	done   func()
++}
+ type tunnel struct{}
+ 
+ var Tunnel = tunnel{}
+@@ -78,6 +83,14 @@
+ var _ proxydialer.Tunnel = Tunnel
+ 
+ func (t tunnel) HandleTCPConn(conn net.Conn, metadata *C.Metadata) {
++	done, ok := embedctx.Enter()
++	if !ok {
++		conn.Close()
++		return
++	}
++	defer done()
++	stop := context.AfterFunc(embedctx.Current(), func() { conn.Close() })
++	defer stop()
+ 	connCtx := icontext.NewConnContext(conn, metadata)
+ 	handleTCPConn(connCtx)
+ }
+@@ -88,9 +101,9 @@
+ 		numUDPWorkers = num
+ 	}
+ 
+-	udpQueues = make([]chan C.PacketAdapter, numUDPWorkers)
++	udpQueues = make([]chan queuedPacket, numUDPWorkers)
+ 	for i := 0; i < numUDPWorkers; i++ {
+-		queue := make(chan C.PacketAdapter, queueCapacity)
++		queue := make(chan queuedPacket, queueCapacity)
+ 		udpQueues[i] = queue
+ 		go processUDP(queue)
+ 	}
+@@ -105,9 +118,15 @@
+ 	hash := utils.MapHash(key)
+ 	queueNo := uint(hash) % uint(len(udpQueues))
+ 
++	done, ok := embedctx.Enter()
++	if !ok {
++		packet.Drop()
++		return
++	}
+ 	select {
+-	case udpQueues[queueNo] <- packetAdapter:
++	case udpQueues[queueNo] <- queuedPacket{packetAdapter, done}:
+ 	default:
++		done()
+ 		packet.Drop()
+ 	}
+ }
+@@ -336,7 +355,7 @@
+ 	helper := C.RuleMatchHelper{
+ 		ResolveIP: func() {
+ 			if !resolved && metadata.Host != "" && !metadata.Resolved() {
+-				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
++				ctx, cancel := context.WithTimeout(embedctx.Current(), resolver.DefaultDNSTimeout)
+ 				defer cancel()
+ 				ip, err := resolver.ResolveIP(ctx, metadata.Host)
+ 				if err != nil {
+@@ -411,9 +430,10 @@
+ }
+ 
+ // processUDP starts a loop to handle udp packet
+-func processUDP(queue chan C.PacketAdapter) {
+-	for conn := range queue {
+-		handleUDPConn(conn)
++func processUDP(queue chan queuedPacket) {
++	for item := range queue {
++		handleUDPConn(item.packet)
++		item.done()
+ 	}
+ }
+ 
+@@ -464,7 +484,7 @@
+ 			}
+ 
+ 			dialMetadata := metadata.Pure()
+-			ctx, cancel := context.WithTimeout(context.Background(), C.DefaultUDPTimeout)
++			ctx, cancel := context.WithTimeout(embedctx.Current(), C.DefaultUDPTimeout)
+ 			defer cancel()
+ 			rawPc, err := retry(ctx, func(ctx context.Context) (C.PacketConn, error) {
+ 				return proxy.ListenPacketContext(ctx, dialMetadata)
+@@ -482,11 +502,30 @@
+ 			oAddrPort := dialMetadata.AddrPort()
+ 			writeBackProxy := nat.NewWriteBackProxy(packet)
+ 
+-			go handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort)
++			done, ok := embedctx.Enter()
++			if !ok {
++				pc.Close()
++				return nil, nil, context.Canceled
++			}
++			session := embedctx.Current()
++			go func() {
++				defer done()
++				stop := context.AfterFunc(session, func() { pc.Close() })
++				defer stop()
++				handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort)
++			}()
+ 			return pc, writeBackProxy, nil
+ 		}
+ 
++		done, ok := embedctx.Enter()
++		if !ok {
++			sender.Close()
++			natTable.Delete(key)
++			packet.Drop()
++			return
++		}
+ 		go func() {
++			defer done()
+ 			pc, proxy, err := dial()
+ 			if err != nil {
+ 				sender.Close()
+@@ -571,7 +610,7 @@
+ 	var peekBytes []byte
+ 	var peekLen int
+ 
+-	ctx, cancel := context.WithTimeout(context.Background(), C.DefaultTCPTimeout)
++	ctx, cancel := context.WithTimeout(embedctx.Current(), C.DefaultTCPTimeout)
+ 	defer cancel()
+ 	remoteConn, err := retry(ctx, func(ctx context.Context) (remoteConn C.Conn, err error) {
+ 		remoteConn, err = proxy.DialContext(ctx, dialMetadata)
+@@ -592,6 +631,9 @@
+ 					remoteConn = nil
+ 				}
+ 			}()
++			// tracker 要在握手后才登记，此处需主动打断已连通的套接字。
++			interrupt := N.SetupContextForConn(ctx, remoteConn)
++			defer interrupt(&err)
+ 			peekMutex.Lock()
+ 			defer peekMutex.Unlock()
+ 			peekBytes, _ = conn.Peek(conn.Buffered())
+@@ -695,7 +737,7 @@
+ 				return rematchProxy, rematchRule, nil
+ 			}
+ 			rematchChain = append(rematchChain, rematchProxy.Name())
+-			conn, err := rematchProxy.DialContext(context.Background(), metadata) // not a real connection, just for metadata update
++			conn, err := rematchProxy.DialContext(embedctx.Current(), metadata) // not a real connection, just for metadata update
+ 			if conn != nil {
+ 				_ = conn.Close()
+ 			}
+--- a/tunnel/statistic/manager.go
++++ b/tunnel/statistic/manager.go
+@@ -2,7 +2,10 @@
+ 
+ import (
+ 	"os"
++	"sync"
+ 	"time"
++
++	"mishka_core/embedctx"
+ 
+ 	"github.com/metacubex/mihomo/common/atomic"
+ 	"github.com/metacubex/mihomo/common/xsync"
+@@ -26,6 +29,7 @@
+ }
+ 
+ type Manager struct {
++	sampleMu      sync.Mutex
+ 	connections   xsync.Map[string, Tracker]
+ 	uploadTemp    atomic.Int64
+ 	downloadTemp  atomic.Int64
+@@ -39,6 +43,10 @@
+ 
+ func (m *Manager) Join(c Tracker) {
+ 	m.connections.Store(c.ID(), c)
++	// 先登记再检查：停止扫描已经结束时，由迟到的连接自己关闭。
++	if embedctx.Current().Err() != nil {
++		_ = c.Close()
++	}
+ }
+ 
+ func (m *Manager) Leave(c Tracker) {
+@@ -104,6 +112,8 @@
+ }
+ 
+ func (m *Manager) ResetStatistic() {
++	m.sampleMu.Lock()
++	defer m.sampleMu.Unlock()
+ 	m.uploadTemp.Store(0)
+ 	m.uploadBlip.Store(0)
+ 	m.uploadTotal.Store(0)
+@@ -116,8 +126,10 @@
+ 	ticker := time.NewTicker(time.Second)
+ 
+ 	for range ticker.C {
++		m.sampleMu.Lock()
+ 		m.uploadBlip.Store(m.uploadTemp.Swap(0))
+ 		m.downloadBlip.Store(m.downloadTemp.Swap(0))
++		m.sampleMu.Unlock()
+ 	}
+ }
+ 
+--- a/listener/inner/tcp.go
++++ b/listener/inner/tcp.go
+@@ -1,20 +1,29 @@
+ package inner
+ 
+ import (
++	"context"
+ 	"errors"
+ 	"net"
++	"sync"
++
++	"mishka_core/embedctx"
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
+ 	C "github.com/metacubex/mihomo/constant"
+ )
+ 
+ var tunnel C.Tunnel
++var tunnelMu sync.RWMutex
+ 
+ func New(t C.Tunnel) {
++	tunnelMu.Lock()
+ 	tunnel = t
++	tunnelMu.Unlock()
+ }
+ 
+ func GetTunnel() C.Tunnel {
++	tunnelMu.RLock()
++	defer tunnelMu.RUnlock()
+ 	return tunnel
+ }
+ 
+@@ -37,6 +46,12 @@
+ 		return nil, err
+ 	}
+ 
+-	go tunnel.HandleTCPConn(conn2, metadata)
++	done, ok := embedctx.Enter()
++	if !ok {
++		_ = conn1.Close()
++		_ = conn2.Close()
++		return nil, context.Canceled
++	}
++	go func() { defer done(); tunnel.HandleTCPConn(conn2, metadata) }()
+ 	return conn1, nil
+ }

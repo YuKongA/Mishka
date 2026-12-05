@@ -1,0 +1,55 @@
+--- a/config/config.go
++++ b/config/config.go
+@@ -625,2 +625,6 @@
+ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
++	return ParseRawConfigWithValidation(rawCfg, nil)
++}
++
++func ParseRawConfigWithValidation(rawCfg *RawConfig, validate func(*Config) error) (*Config, error) {
+ 	config := &Config{}
+@@ -751,2 +755,8 @@
+ 
++	// 规则集里的 GEO 规则必须在当前配置的临时 geodata 设置还有效时解析。
++	if validate != nil {
++		if err := validate(config); err != nil {
++			return nil, err
++		}
++	}
+ 	elapsedTime := time.Since(startTime) / time.Millisecond                     // duration in ms
+@@ -1025,5 +1035,5 @@
+ 		rp, err := RP.ParseRuleProvider(name, mapping, R.ParseRule, RB.MakeBundleFile)
+ 		if err != nil {
+-			return nil, err
++			return nil, fmt.Errorf("parse rule provider %s: %w", name, err)
+ 		}
+ 
+--- /dev/null
++++ b/component/resource/mishka_validation.go
+@@ -0,0 +1,16 @@
++package resource
++
++import "github.com/metacubex/http"
++
++// 只解析候选内容，不触发 Initial/Update 的网络、文件监听、回调或健康检查。
++func (f *Fetcher[V]) ParseContents(buf []byte) (V, error) {
++	return f.parser(buf)
++}
++
++func (f *Fetcher[V]) BundleFile() BundleFile {
++	return f.bundleFile
++}
++
++func (h *HTTPVehicle) DownloadOptions() (http.Header, int64) {
++	return h.header, h.sizeLimit
++}
+--- a/rules/provider/provider.go
++++ b/rules/provider/provider.go
+@@ -142,3 +142,7 @@
+ 	rp.Fetcher = resource.NewFetcher(name, interval, vehicle, bundleFile, func(bytes []byte) (ruleStrategy, error) {
+-		return rulesParse(bytes, newStrategy(behavior, parse), format)
++		rules, err := rulesParse(bytes, newStrategy(behavior, parse), format)
++		if err == nil && rules.Count() <= 0 {
++			err = errors.New("rule provider has no usable rules")
++		}
++		return rules, err
+ 	}, onUpdate)

@@ -33,6 +33,7 @@ dependencies {
     implementation(libs.scripta.editor)
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation(kotlin("test-junit"))
 }
 
 room3 {
@@ -216,12 +217,11 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.con
 
 val mihomoSubmoduleDir = rootProject.layout.projectDirectory.dir("mihomo")
 val mishkaCoreSourceDir = rootProject.layout.projectDirectory.dir("app/src/main/native/mishka_core")
-val mihomoBuildTags = listOf("cmfa", "mishka", "with_gvisor")
+val mihomoBuildTags = listOf("cmfa", "with_gvisor")
 val mihomoVersion = providers.gradleProperty("mihomo.version").orElse("dev").get()
 val mihomoVersionPath = "github.com/metacubex/mihomo/constant.Version"
 val ndkDirectoryProvider = androidComponents.sdkComponents.ndkDirectory
 
-// 编译 libmihomo.so（JNI + runtime wrapper 共用）
 val buildMihomoTasks = supportedAbis.map { abi ->
     val suffix = abi.replace("-", "_")
     tasks.register<GoBuildTask>("buildMihomo_$suffix") {

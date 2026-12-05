@@ -8,7 +8,6 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <!-- Android 17 跨资料 loopback 需要用户通过 ADB 显式授予，普通单用户不依赖它。 -->
     <uses-permission
         android:name="android.permission.INTERACT_ACROSS_USERS"
         tools:ignore="ProtectedPermissions" />
@@ -26,6 +25,8 @@
 
     <application
         android:name=".MishkaApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
@@ -122,13 +123,9 @@
         </service>
 
         <service
-            android:name=".service.MishkaRootService"
+            android:name=".service.ProfileProcessingService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs the mihomo proxy core as a privileged process for as long as the user keeps the proxy connected." />
-        </service>
+            android:process=":profiles" />
 
         <service
             android:name=".service.MishkaTileService"

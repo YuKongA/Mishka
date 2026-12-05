@@ -41,6 +41,7 @@ interface SubscriptionRepository {
         interval: Long = 0,
         userAgent: String = "",
         ageSecretKey: String = "",
+        fileContent: String? = null,
     ): Subscription
 
     suspend fun patch(

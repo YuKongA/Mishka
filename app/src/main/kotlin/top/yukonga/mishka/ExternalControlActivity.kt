@@ -73,8 +73,8 @@ class ExternalControlActivity : Activity() {
             // 过渡态（Starting / Stopping）不播报：用户刚点过或刚被自动化触发过，再弹一条是噪音
             ExternalProxyOutcome.Busy -> Unit
 
-            // 无可用订阅已由 resolveStartSubscriptionId 播报并置 Error，不重复提示
-            ExternalProxyOutcome.NoSubscription -> Unit
+            // The controller publishes the validation error.
+            ExternalProxyOutcome.StartRejected -> Unit
 
             // 授权对话框本身由 VpnPermissionActivity 调 VpnService.prepare() 弹，这里只是能直接
             // startActivity 起这个跳板；Tile 是 Service，起它得走 startActivityAndCollapse
@@ -99,7 +99,7 @@ class ExternalControlActivity : Activity() {
         ExternalProxyOutcome.NotRunning -> true
 
         ExternalProxyOutcome.Busy,
-        ExternalProxyOutcome.NoSubscription,
+        ExternalProxyOutcome.StartRejected,
         is ExternalProxyOutcome.NeedVpnPermission -> false
     }
 

@@ -28,12 +28,13 @@ import top.yukonga.mishka.domain.model.Subscription
 import top.yukonga.mishka.domain.model.SubscriptionInfo
 import top.yukonga.mishka.domain.model.TunOverride
 import top.yukonga.mishka.domain.repository.MihomoRepository
+import top.yukonga.mishka.platform.ExternalProxyAction
+import top.yukonga.mishka.platform.ExternalProxyOutcome
 import top.yukonga.mishka.platform.NetworkAddressType
 import top.yukonga.mishka.platform.PlatformSystemInfo
 import top.yukonga.mishka.platform.ProxyServiceController
 import top.yukonga.mishka.platform.ProxyState
 import top.yukonga.mishka.platform.StartupProgress
-import top.yukonga.mishka.platform.TunMode
 import top.yukonga.mishka.platform.showToast
 import top.yukonga.mishka.util.FormatUtils
 import kotlin.time.Clock
@@ -49,7 +50,6 @@ data class HomeUiState(
     val isRestarting: Boolean = false,
     val mode: String = "--",
     val tunStack: String = "",
-    val tunMode: TunMode = TunMode.Vpn,
     val ipv6: Boolean = false,
     val config: MihomoConfig? = null,
     val subscription: SubscriptionInfo? = null,
@@ -64,7 +64,6 @@ data class HomeUiState(
     val latencyViaRules: Boolean = true,
     val version: String = "",
     val errorMessage: String = "",
-    val needsVpnPermission: Boolean = false,
 )
 
 @Immutable
@@ -110,13 +109,6 @@ enum class LatencyProbe(val url: String) {
     Google("http://www.google.com/generate_204"),
 }
 
-/** 高频内存快照 */
-@Immutable
-data class MemorySnapshot(
-    val ramUsage: String = "-- MB",
-    val ramTotal: String = "-- MB",
-)
-
 /**
  * 单条连接的瞬时速率，由相邻两次 `/connections` 快照的累计字节差分得出。
  * mihomo 只给累计量，不给速率——长连接的累计值会一直很大，据此排序看不出「此刻谁在跑」。
@@ -130,13 +122,14 @@ data class ConnectionRate(
     val downloadRate: Long,
 )
 
-/** 系统信息快照：网卡 + CPU，2s 一次 */
+/** VPN 网卡与应用进程采样，前台每 2 秒更新。 */
 @Immutable
 data class SystemInfoSnapshot(
     val localIp: String = "--",
     val interfaceName: String = "--",
     val addressType: NetworkAddressType = NetworkAddressType.Unknown,
     val cpuUsage: String = "--%",
+    val memoryPss: String = "--",
 )
 
 class HomeViewModel(
@@ -155,9 +148,6 @@ class HomeViewModel(
 
     private val _speedState = MutableStateFlow(SpeedSnapshot())
     val speedState: StateFlow<SpeedSnapshot> = _speedState.asStateFlow()
-
-    private val _memoryState = MutableStateFlow(MemorySnapshot())
-    val memoryState: StateFlow<MemorySnapshot> = _memoryState.asStateFlow()
 
     private val _systemInfoState = MutableStateFlow(SystemInfoSnapshot())
     val systemInfoState: StateFlow<SystemInfoSnapshot> = _systemInfoState.asStateFlow()
@@ -184,7 +174,6 @@ class HomeViewModel(
     private var latencyJob: Job? = null
     private var connectionRateJob: Job? = null
     private var trafficJob: Job? = null
-    private var memoryJob: Job? = null
     private var systemInfoJob: Job? = null
     private var runtimeConfigJob: Job? = null
     private var initialLoadJob: Job? = null
@@ -193,7 +182,6 @@ class HomeViewModel(
     private var repositorySubscriptionId: String? = null
     private var startTime: Long = 0
     private var uptimeJob: Job? = null
-    private var mihomoPid: Int = -1
 
     /** UI 是否在前台，由 MainActivity 的 onStart/onStop 驱动，门控各轮询循环 */
     private val uiVisible = MutableStateFlow(true)
@@ -202,7 +190,6 @@ class HomeViewModel(
     private var lastErrorToast: String? = null
 
     init {
-        // 状态机仅维护 UI 状态字段（isStarting / isRunning / startTime / mihomoPid / errorMessage）
         // mihomo 客户端实例由 connectionManager 统一持有，HomeViewModel 不自建
         viewModelScope.launch {
             serviceController.status.collect { status ->
@@ -212,7 +199,6 @@ class HomeViewModel(
                             isRunning = false,
                             isStarting = true,
                             isStopping = false,
-                            tunMode = status.tunMode,
                             subscription = activeSubscriptionInfo(),
                         )
                     }
@@ -223,11 +209,9 @@ class HomeViewModel(
                             isStopping = false,
                             isRestarting = false,
                             isRunning = true,
-                            tunMode = status.tunMode,
                             subscription = activeSubscriptionInfo(),
                         )
                         startTime = if (status.startTime > 0) status.startTime else Clock.System.now().toEpochMilliseconds()
-                        mihomoPid = status.mihomoPid
                     }
 
                     ProxyState.Stopping -> {
@@ -291,7 +275,6 @@ class HomeViewModel(
         // 立即用 DB 缓存填充流量栏；provider 流量随后由独立请求覆盖。
         _uiState.value = _uiState.value.copy(subscription = activeSubscriptionInfo())
         startTrafficCollection()
-        startMemoryCollection()
         startSystemInfoCollection()
         startRuntimeConfigRefresh()
         startUptimeCounter()
@@ -582,22 +565,9 @@ class HomeViewModel(
             .toPersistentList()
     }
 
-    private fun startMemoryCollection() {
-        memoryJob?.cancel()
-        memoryJob = viewModelScope.launch {
-            repository?.memoryFlow()
-                ?.collect { memory ->
-                    _memoryState.value = MemorySnapshot(
-                        ramUsage = FormatUtils.formatBytes(memory.inuse),
-                        ramTotal = if (memory.oslimit > 0) FormatUtils.formatBytes(memory.oslimit) else "-- MB",
-                    )
-                }
-        }
-    }
-
     /**
      * 轮询骨架：UI 不可见时挂在 [uiVisible] 上。这些循环由 viewModelScope 驱动，
-     * 不感知生命周期——不门控就会在后台持续读 /proc、打本地 HTTP。
+     * 不感知生命周期，门控避免后台持续采样与请求本地 HTTP。
      */
     private fun pollWhileVisible(interval: Duration, block: suspend () -> Unit): Job =
         viewModelScope.launch {
@@ -622,17 +592,16 @@ class HomeViewModel(
     private fun startSystemInfoCollection() {
         systemInfoJob?.cancel()
         systemInfoJob = pollWhileVisible(2000.milliseconds) {
-            val tunMode = serviceController.status.value.tunMode
-            val tunDevice = _uiState.value.config?.tun?.device.orEmpty()
-            // NetworkInterface 枚举与 /proc/<pid>/stat 都是阻塞调用
             val snapshot = withContext(Dispatchers.IO) {
-                val networkInfo = systemInfo.getNetworkInfo(tunMode, tunDevice)
-                val cpu = systemInfo.getCpuUsage(mihomoPid)
+                val networkInfo = systemInfo.getNetworkInfo()
+                val cpu = systemInfo.getCpuUsage()
+                val pss = systemInfo.getMemoryUsageBytes()
                 SystemInfoSnapshot(
                     localIp = networkInfo.localIp,
                     interfaceName = networkInfo.interfaceName,
                     addressType = networkInfo.addressType,
                     cpuUsage = if (cpu >= 0) "${cpu.toInt()}%" else "--%",
+                    memoryPss = if (pss >= 0) FormatUtils.formatBytes(pss) else "--",
                 )
             }
             _systemInfoState.value = snapshot
@@ -662,18 +631,15 @@ class HomeViewModel(
         downHistory.clear()
         trafficSeq = 0
         _speedState.value = SpeedSnapshot()
-        _memoryState.value = MemorySnapshot()
         _systemInfoState.value = SystemInfoSnapshot()
         _uptimeState.value = -1L
     }
 
     fun startProxy() {
-        if (!serviceController.hasVpnPermission()) {
-            _uiState.value = _uiState.value.copy(needsVpnPermission = true)
+        val outcome = serviceController.applyExternalAction(ExternalProxyAction.Start)
+        if (outcome is ExternalProxyOutcome.NeedVpnPermission) {
             serviceController.requestVpnPermission()
-            return
         }
-        serviceController.start(getActiveSubscriptionId())
     }
 
     fun stopProxy() {
@@ -720,13 +686,11 @@ class HomeViewModel(
     }
 
     fun switchTunStack(stack: String) {
-        // TPROXY 模式 tun.enable=false，切 stack 无意义（且不应触发 restart）
-        if (_uiState.value.tunMode == TunMode.RootTproxy) return
         val current = overrideStore.load()
         val nextTun = (current.tun ?: TunOverride()).copy(stack = stack)
         overrideStore.save(current.copy(tun = nextTun))
         _uiState.value = _uiState.value.copy(tunStack = stack)
-        serviceController.restart(getActiveSubscriptionId())
+        serviceController.restartWhenReady(getActiveSubscriptionId())
     }
 
     fun reloadConfig() {
@@ -789,7 +753,6 @@ class HomeViewModel(
         clearProviderTraffic()
         repositorySubscriptionId = null
         trafficJob?.cancel()
-        memoryJob?.cancel()
         systemInfoJob?.cancel()
         runtimeConfigJob?.cancel()
         uptimeJob?.cancel()
@@ -800,7 +763,6 @@ class HomeViewModel(
         stopConnectionRateTracking()
         // mihomo 断开时清掉 live provider，订阅页立即回退到 DB 数据
         onLiveProviderInfo(null, null)
-        mihomoPid = -1
     }
 
     companion object {

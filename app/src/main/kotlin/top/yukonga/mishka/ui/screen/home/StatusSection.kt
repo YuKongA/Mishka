@@ -44,8 +44,6 @@ import androidx.compose.ui.unit.sp
 import top.yukonga.mishka.BuildConfig
 import top.yukonga.mishka.R
 import top.yukonga.mishka.platform.StartupProgress
-import top.yukonga.mishka.platform.StartupStep
-import top.yukonga.mishka.platform.TunMode
 import top.yukonga.mishka.ui.component.GlassDialogTextButton
 import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
 import top.yukonga.mishka.ui.theme.ActionKind
@@ -122,9 +120,6 @@ internal fun StatusContent(
 
     var showModeDialog by remember { mutableStateOf(false) }
     var showTunStackDialog by remember { mutableStateOf(false) }
-    val isTproxy = state.tunMode == TunMode.RootTproxy
-    val inboundTproxyLabel = stringResource(R.string.home_inbound_tproxy, TPROXY_INBOUND_PORT)
-    val tunStackClickable = isRunning && !isTproxy
     val modeAnchorContent = @Composable { rowModifier: Modifier ->
         Row(
             modifier = rowModifier.fillMaxSize(),
@@ -160,18 +155,18 @@ internal fun StatusContent(
         ) {
             Column {
                 Text(
-                    text = if (isTproxy) stringResource(R.string.home_inbound) else stringResource(R.string.home_tun),
+                    text = stringResource(R.string.home_tun),
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 Text(
-                    text = if (isTproxy) inboundTproxyLabel else tunStackLabel(state.tunStack),
+                    text = tunStackLabel(state.tunStack),
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onSurface,
                 )
             }
-            if (tunStackClickable) {
+            if (isRunning) {
                 Icon(
                     imageVector = MiuixIcons.Glass.ChevronForward,
                     contentDescription = null,
@@ -262,9 +257,9 @@ internal fun StatusContent(
             Card(
                 modifier = modifier,
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                onClick = { if (tunStackClickable) showTunStackDialog = true },
-                showIndication = tunStackClickable,
-                pressFeedbackType = if (tunStackClickable) PressFeedbackType.Sink else PressFeedbackType.None,
+                onClick = { if (isRunning) showTunStackDialog = true },
+                showIndication = isRunning,
+                pressFeedbackType = if (isRunning) PressFeedbackType.Sink else PressFeedbackType.None,
             ) {
                 tunStackAnchorContent(Modifier)
             }
@@ -420,9 +415,6 @@ private fun ActionPalette.asButtonColors(): ButtonColors = ButtonColors(
     disabledContentColor = content.copy(alpha = 0.5f),
 )
 
-// ROOT TPROXY 模式 mihomo tproxy-port（与 RootTproxyApplier.TPROXY_PORT 对齐，UI 仅展示用）
-private const val TPROXY_INBOUND_PORT: Int = 7895
-
 // value（mihomo 侧小写标识）to label（展示名），同时供卡片取值与选择弹窗列举
 private val MODE_OPTIONS = listOf("rule" to "Rule", "global" to "Global", "direct" to "Direct")
 
@@ -435,43 +427,13 @@ private fun tunStackLabel(stack: String): String =
     TUN_STACK_OPTIONS.firstOrNull { it.first == stack.lowercase() }?.second ?: stack.ifEmpty { "--" }
 
 @Composable
-private fun startupProgressLabel(progress: StartupProgress): String {
-    val label = startupStepLabel(progress)
-    return if (progress.detail.isNotBlank()) "$label · ${progress.detail}" else label
-}
-
-@Composable
-private fun startupStepLabel(progress: StartupProgress): String = when (progress.step) {
-    StartupStep.CleaningUp -> stringResource(R.string.home_startup_cleaning)
-    StartupStep.Reconnecting -> stringResource(R.string.home_startup_reconnecting)
-    StartupStep.Preparing -> stringResource(R.string.home_startup_preparing)
-    StartupStep.EstablishingVpn -> stringResource(R.string.home_startup_establishing_vpn)
-    StartupStep.StartingCore -> stringResource(R.string.home_startup_starting_core)
-    StartupStep.Transforming -> stringResource(R.string.home_startup_transforming)
-    StartupStep.ParsingConfig -> stringResource(R.string.home_startup_parsing)
-    StartupStep.DownloadingGeo -> stringResource(R.string.home_startup_downloading_geo)
-    StartupStep.LoadingGeo -> if (progress.total > 0) {
-        stringResource(R.string.home_startup_loading_geo_progress, progress.current, progress.total)
-    } else {
-        stringResource(R.string.home_startup_loading_geo)
-    }
-    StartupStep.StartingListeners -> stringResource(R.string.home_startup_starting_listeners)
-    StartupStep.LoadingProxyProviders -> if (progress.total > 0) {
-        stringResource(R.string.home_startup_loading_proxy_providers_progress, progress.current, progress.total)
-    } else {
-        stringResource(R.string.home_startup_loading_proxy_providers)
-    }
-
-    StartupStep.LoadingRuleProviders -> if (progress.total > 0) {
-        stringResource(R.string.home_startup_loading_rule_providers_progress, progress.current, progress.total)
-    } else {
-        stringResource(R.string.home_startup_loading_rule_providers)
-    }
-
-    StartupStep.DownloadingUi -> stringResource(R.string.home_startup_downloading_ui)
-    StartupStep.StartingDns -> stringResource(R.string.home_startup_starting_dns)
-    StartupStep.ApplyingRules -> stringResource(R.string.home_startup_applying_rules)
-}
+private fun startupProgressLabel(progress: StartupProgress): String = stringResource(
+    when (progress) {
+        StartupProgress.Preparing -> R.string.home_startup_preparing
+        StartupProgress.EstablishingVpn -> R.string.home_startup_establishing_vpn
+        StartupProgress.StartingCore -> R.string.home_startup_starting_core
+    },
+)
 
 /**
  * 单选弹窗：点选即生效并自行关闭，底部只留取消。

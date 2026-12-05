@@ -95,7 +95,6 @@ import top.yukonga.mishka.ui.screen.settings.FileManagerEditorScreen
 import top.yukonga.mishka.ui.screen.settings.FileManagerScreen
 import top.yukonga.mishka.ui.screen.settings.MetaSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.NetworkSettingsScreen
-import top.yukonga.mishka.ui.screen.settings.RootSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.SettingsScreen
 import top.yukonga.mishka.ui.screen.settings.ThemeSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.VpnSettingsScreen
@@ -235,7 +234,6 @@ fun AppNavigation(
     onRequestWifiPermission: (((Boolean) -> Unit) -> Unit)? = null,
     onPredictiveBackChange: ((Boolean) -> Unit)? = null,
     onHideTaskCardChange: ((Boolean) -> Unit)? = null,
-    hasRootPermission: Boolean = false,
     deepLinkImport: DeepLinkImportRequest? = null,
     onDeepLinkImportConsumed: () -> Unit = {},
     backupViewModel: BackupViewModel? = null,
@@ -379,15 +377,6 @@ fun AppNavigation(
                 VpnSettingsScreen(
                     storage = it,
                     isSystemProxySupported = true,
-                    onBack = onPop,
-                )
-            }
-
-            is Route.RootSettings -> storage?.let {
-                val homeState = homeViewModel?.uiState?.collectAsStateWithLifecycle()?.value
-                RootSettingsScreen(
-                    storage = it,
-                    isProxyRunning = homeState?.isRunning == true || homeState?.isStarting == true,
                     onBack = onPop,
                 )
             }
@@ -566,7 +555,6 @@ fun AppNavigation(
                                         themeConfig,
                                         storage,
                                         onHideTaskCardChange,
-                                        hasRootPermission,
                                         useNavigationRail,
                                         settingsDetailStack = settingsDetailStack,
                                         settingsDetailRenderer = settingsDetailRenderer,
@@ -732,7 +720,6 @@ private fun MainPage(
     themeConfig: ThemeConfig = ThemeConfig(),
     storage: PlatformStorage? = null,
     onHideTaskCardChange: ((Boolean) -> Unit)? = null,
-    hasRootPermission: Boolean = false,
     useNavigationRail: Boolean = false,
     settingsDetailStack: SnapshotStateList<NavKey> = remember { mutableStateListOf() },
     settingsDetailRenderer: @Composable (Route, (Route) -> Unit, () -> Unit) -> Unit = { _, _, _ -> },
@@ -837,7 +824,6 @@ private fun MainPage(
                                         bottomPadding = bottomPadding,
                                         selectedRoute = settingsDetailStack.firstOrNull() as? Route,
                                         onNavigateVpnSettings = { navigateSettings(Route.VpnSettings) },
-                                        onNavigateRootSettings = { navigateSettings(Route.RootSettings) },
                                         onNavigateNetworkSettings = { navigateSettings(Route.NetworkSettings) },
                                         onNavigateMetaSettings = { navigateSettings(Route.MetaSettings) },
                                         onNavigateExternalControl = { navigateSettings(Route.ExternalControl) },
@@ -852,8 +838,6 @@ private fun MainPage(
                                         bootStartManager = bootStartManager,
                                         storage = storage,
                                         onHideTaskCardChange = onHideTaskCardChange,
-                                        hasRootPermission = hasRootPermission,
-                                        isProxyRunning = homeUiState.isRunning || homeUiState.isStarting,
                                     )
                                 }
                             }
@@ -929,7 +913,6 @@ private fun MainPage(
                         SettingsScreen(
                             bottomPadding = bottomPadding,
                             onNavigateVpnSettings = { navigateSettings(Route.VpnSettings) },
-                            onNavigateRootSettings = { navigateSettings(Route.RootSettings) },
                             onNavigateNetworkSettings = { navigateSettings(Route.NetworkSettings) },
                             onNavigateMetaSettings = { navigateSettings(Route.MetaSettings) },
                             onNavigateExternalControl = { navigateSettings(Route.ExternalControl) },
@@ -944,8 +927,6 @@ private fun MainPage(
                             bootStartManager = bootStartManager,
                             storage = storage,
                             onHideTaskCardChange = onHideTaskCardChange,
-                            hasRootPermission = hasRootPermission,
-                            isProxyRunning = homeUiState.isRunning || homeUiState.isStarting,
                         )
                     }
                 }
@@ -1166,7 +1147,6 @@ private val InstantNavTransition: NavTransition = navGraphicsTransition(
 
 private fun Route.isSettingsPaneRoute(): Boolean = when (this) {
     is Route.VpnSettings,
-    is Route.RootSettings,
     is Route.NetworkSettings,
     is Route.MetaSettings,
     is Route.ExternalControl,
@@ -1196,7 +1176,6 @@ private fun NavEntryBuilder.registerSettingsEntries(
     entry<Route.OverrideEdit>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
     entry<Route.OverrideFileEditor>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
     entry<Route.VpnSettings>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
-    entry<Route.RootSettings>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
     entry<Route.NetworkSettings>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
     entry<Route.MetaSettings>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }
     entry<Route.AppProxy>(swipeDismiss = swipeDismiss) { route -> settingsDetailRenderer(route, onPush, onPop) }

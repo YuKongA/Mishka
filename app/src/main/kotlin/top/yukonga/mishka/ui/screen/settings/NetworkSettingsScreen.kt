@@ -166,32 +166,6 @@ fun NetworkSettingsScreen(
                                 },
                             )
                         },
-                        CardItem("redir") {
-                            val redirPortTitle = stringResource(R.string.network_redir_port)
-                            ArrowPreference(
-                                title = redirPortTitle,
-                                summary = portSummary(uiState.redirPort),
-                                onClick = {
-                                    openPortDialog(
-                                        redirPortTitle,
-                                        uiState.redirPort
-                                    ) { v -> updateTop { it.copy(redirPort = v) } }
-                                },
-                            )
-                        },
-                        CardItem("tproxy") {
-                            val tproxyPortTitle = stringResource(R.string.network_tproxy_port)
-                            ArrowPreference(
-                                title = tproxyPortTitle,
-                                summary = portSummary(uiState.tproxyPort),
-                                onClick = {
-                                    openPortDialog(
-                                        tproxyPortTitle,
-                                        uiState.tproxyPort
-                                    ) { v -> updateTop { it.copy(tproxyPort = v) } }
-                                },
-                            )
-                        },
                         CardItem("mixed") {
                             val mixedPortTitle = stringResource(R.string.network_mixed_port)
                             ArrowPreference(
@@ -259,15 +233,6 @@ fun NetworkSettingsScreen(
                                 title = stringResource(R.string.network_dns_enable),
                                 value = dns?.enable,
                                 onValueChange = { v -> updateDns { it.copy(enable = v) } },
-                            )
-                        },
-                        CardItem("listen") {
-                            val dnsListenTitle = stringResource(R.string.network_dns_listen_title)
-                            ArrowPreference(
-                                title = stringResource(R.string.network_dns_listen),
-                                summary = dns?.listen ?: stringResource(R.string.common_not_modified),
-                                onClick = { openStringDialog(dnsListenTitle, dns?.listen) { v -> updateDns { it.copy(listen = v) } } },
-                                enabled = dnsSubEnabled,
                             )
                         },
                         CardItem("ipv6") {

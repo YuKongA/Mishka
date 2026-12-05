@@ -1,0 +1,561 @@
+--- a/adapter/provider/healthcheck.go
++++ b/adapter/provider/healthcheck.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"mishka_core/embedctx"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -27,6 +28,7 @@
+ }
+ 
+ type HealthCheck struct {
++	workers        sync.WaitGroup
+ 	ctx            context.Context
+ 	ctxCancel      context.CancelFunc
+ 	url            string
+@@ -43,7 +45,8 @@
+ 
+ func (hc *HealthCheck) process() {
+ 	ticker := time.NewTicker(hc.interval)
+-	go hc.check()
++	hc.workers.Add(1)
++	go func() { defer hc.workers.Done(); hc.check() }()
+ 	for {
+ 		select {
+ 		case <-ticker.C:
+@@ -190,6 +193,7 @@
+ 
+ func (hc *HealthCheck) close() {
+ 	hc.ctxCancel()
++	hc.workers.Wait()
+ }
+ 
+ func NewHealthCheck(proxies []C.Proxy, url string, timeout uint, interval uint, lazy bool, expectedStatus utils.IntRanges[uint16]) *HealthCheck {
+@@ -200,7 +204,7 @@
+ 	if timeout == 0 {
+ 		timeout = 5000
+ 	}
+-	ctx, cancel := context.WithCancel(context.Background())
++	ctx, cancel := context.WithCancel(embedctx.Current())
+ 
+ 	return &HealthCheck{
+ 		ctx:            ctx,
+--- a/adapter/provider/provider.go
++++ b/adapter/provider/provider.go
+@@ -63,7 +63,8 @@
+ 
+ func (bp *baseProvider) Initial() error {
+ 	if bp.healthCheck.auto() {
+-		go bp.healthCheck.process()
++		bp.healthCheck.workers.Add(1)
++		go func() { defer bp.healthCheck.workers.Done(); bp.healthCheck.process() }()
+ 	}
+ 	return nil
+ }
+@@ -107,7 +108,8 @@
+ 	bp.version += 1
+ 	bp.healthCheck.setProxies(proxies)
+ 	if bp.healthCheck.auto() {
+-		go bp.healthCheck.check()
++		bp.healthCheck.workers.Add(1)
++		go func() { defer bp.healthCheck.workers.Done(); bp.healthCheck.check() }()
+ 	}
+ }
+ 
+@@ -160,4 +162,7 @@
+-	if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name()); subscriptionInfo != "" {
+-		pp.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
++	if vehicle, ok := pp.Vehicle().(*resource.HTTPVehicle); ok {
++		key := cachefile.SubscriptionInfoKey(pp.Name(), vehicle.Url())
++		if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(key); subscriptionInfo != "" {
++			pp.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
++		}
+ 	}
+ 	pp.closeAllConnections()
+@@ -177,8 +182,8 @@
+ }
+ 
+ func (pp *proxySetProvider) Close() error {
+-	_ = pp.baseProvider.Close()
+-	return pp.Fetcher.Close()
++	_ = pp.Fetcher.Close()
++	return pp.baseProvider.Close()
+ }
+ 
+ func NewProxySetProvider(name string, interval time.Duration, payload []map[string]any, parser resource.Parser[[]C.Proxy], vehicle P.Vehicle, hc *HealthCheck) (*ProxySetProvider, error) {
+@@ -211,5 +216,6 @@
+ 		httpVehicle.SetInRead(func(resp *http.Response) {
+ 			if subscriptionInfo := resp.Header.Get("subscription-userinfo"); subscriptionInfo != "" {
+-				cachefile.Cache().SetSubscriptionInfo(name, subscriptionInfo)
++				key := cachefile.SubscriptionInfoKey(name, httpVehicle.Url())
++				cachefile.Cache().SetSubscriptionInfo(key, subscriptionInfo)
+ 				pd.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
+ 			}
+--- /dev/null
++++ b/component/profile/cachefile/mishka_subscription_source.go
+@@ -0,0 +1,10 @@
++package cachefile
++
++import (
++	"crypto/sha256"
++	"fmt"
++)
++
++func SubscriptionInfoKey(name, url string) string {
++	return fmt.Sprintf("%x:%s", sha256.Sum256([]byte(url)), name)
++}
+--- a/component/geodata/init.go
++++ b/component/geodata/init.go
+@@ -5,0 +6 @@
++	"mishka_core/embedctx"
+@@ -7,0 +9 @@
++	"path/filepath"
+@@ -15 +16,0 @@
+-	"github.com/metacubex/mihomo/log"
+@@ -71,2 +72,28 @@
+-func downloadToPath(url string, path string) (err error) {
+-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*90)
++func verifyGeoFile(name, path string) error {
++	if name == C.MMDBName || name == C.ASNName {
++		if !mmdb.Verify(path) {
++			return fmt.Errorf("invalid MMDB file: %s", path)
++		}
++		return nil
++	}
++	rel, err := filepath.Rel(C.Path.HomeDir(), path)
++	if err != nil {
++		return err
++	}
++	loader, err := GetGeoDataLoader(LoaderName())
++	if err != nil {
++		return err
++	}
++	if name == C.GeoipName {
++		_, err = loader.LoadIPByPath(rel, "cn")
++	} else {
++		_, err = loader.LoadSiteByPath(rel, "cn")
++	}
++	return err
++}
++
++func ensureGeoFile(name, url string) error {
++	if path := C.Path.GetAssetLocation(name); verifyGeoFile(name, path) == nil {
++		return nil
++	}
++	ctx, cancel := context.WithTimeout(embedctx.Current(), time.Second*90)
+@@ -76 +103 @@
+-		return
++		return err
+@@ -79,2 +106,6 @@
+-
+-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o644)
++	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++		return fmt.Errorf("download %s: %s", name, resp.Status)
++	}
++	// 校验后才替换目录项。即使旧库来自另一个修订的硬链接，也不会改动它的内容。
++	target := C.Path.Resolve(name)
++	f, err := os.CreateTemp(filepath.Dir(target), ".geo-*")
+@@ -84 +115 @@
+-	defer f.Close()
++	defer os.Remove(f.Name())
+@@ -86,2 +117,11 @@
+-
+-	return err
++	closeErr := f.Close()
++	if err != nil {
++		return err
++	}
++	if closeErr != nil {
++		return closeErr
++	}
++	if err := verifyGeoFile(name, f.Name()); err != nil {
++		return err
++	}
++	return os.Rename(f.Name(), target)
+@@ -94,8 +133,0 @@
+-	if _, err := os.Stat(C.Path.GeoSite()); os.IsNotExist(err) {
+-		log.Infoln("Can't find GeoSite.dat, start download")
+-		if err := downloadToPath(GeoSiteUrl(), C.Path.GeoSite()); err != nil {
+-			return fmt.Errorf("can't download GeoSite.dat: %s", err.Error())
+-		}
+-		log.Infoln("Download GeoSite.dat finish")
+-		initGeoSite = false
+-	}
+@@ -103,8 +135,2 @@
+-		if err := Verify(C.GeositeName); err != nil {
+-			log.Warnln("GeoSite.dat invalid, remove and download: %s", err)
+-			if err := os.Remove(C.Path.GeoSite()); err != nil {
+-				return fmt.Errorf("can't remove invalid GeoSite.dat: %s", err.Error())
+-			}
+-			if err := downloadToPath(GeoSiteUrl(), C.Path.GeoSite()); err != nil {
+-				return fmt.Errorf("can't download GeoSite.dat: %s", err.Error())
+-			}
++		if err := ensureGeoFile(C.GeositeName, GeoSiteUrl()); err != nil {
++			return err
+@@ -120,0 +147 @@
++	mode, name, url := 2, C.MMDBName, MmdbUrl()
+@@ -122,7 +149,5 @@
+-		if _, err := os.Stat(C.Path.GeoIP()); os.IsNotExist(err) {
+-			log.Infoln("Can't find GeoIP.dat, start download")
+-			if err := downloadToPath(GeoIpUrl(), C.Path.GeoIP()); err != nil {
+-				return fmt.Errorf("can't download GeoIP.dat: %s", err.Error())
+-			}
+-			log.Infoln("Download GeoIP.dat finish")
+-			initGeoIP = 0
++		mode, name, url = 1, C.GeoipName, GeoIpUrl()
++	}
++	if initGeoIP != mode {
++		if err := ensureGeoFile(name, url); err != nil {
++			return err
+@@ -130,34 +155 @@
+-
+-		if initGeoIP != 1 {
+-			if err := Verify(C.GeoipName); err != nil {
+-				log.Warnln("GeoIP.dat invalid, remove and download: %s", err)
+-				if err := os.Remove(C.Path.GeoIP()); err != nil {
+-					return fmt.Errorf("can't remove invalid GeoIP.dat: %s", err.Error())
+-				}
+-				if err := downloadToPath(GeoIpUrl(), C.Path.GeoIP()); err != nil {
+-					return fmt.Errorf("can't download GeoIP.dat: %s", err.Error())
+-				}
+-			}
+-			initGeoIP = 1
+-		}
+-		return nil
+-	}
+-
+-	if _, err := os.Stat(C.Path.MMDB()); os.IsNotExist(err) {
+-		log.Infoln("Can't find MMDB, start download")
+-		if err := downloadToPath(MmdbUrl(), C.Path.MMDB()); err != nil {
+-			return fmt.Errorf("can't download MMDB: %s", err.Error())
+-		}
+-	}
+-
+-	if initGeoIP != 2 {
+-		if !mmdb.Verify(C.Path.MMDB()) {
+-			log.Warnln("MMDB invalid, remove and download")
+-			if err := os.Remove(C.Path.MMDB()); err != nil {
+-				return fmt.Errorf("can't remove invalid MMDB: %s", err.Error())
+-			}
+-			if err := downloadToPath(MmdbUrl(), C.Path.MMDB()); err != nil {
+-				return fmt.Errorf("can't download MMDB: %s", err.Error())
+-			}
+-		}
+-		initGeoIP = 2
++		initGeoIP = mode
+@@ -172,8 +163,0 @@
+-	if _, err := os.Stat(C.Path.ASN()); os.IsNotExist(err) {
+-		log.Infoln("Can't find ASN.mmdb, start download")
+-		if err := downloadToPath(ASNUrl(), C.Path.ASN()); err != nil {
+-			return fmt.Errorf("can't download ASN.mmdb: %s", err.Error())
+-		}
+-		log.Infoln("Download ASN.mmdb finish")
+-		initASN = false
+-	}
+@@ -181,8 +165,2 @@
+-		if !mmdb.Verify(C.Path.ASN()) {
+-			log.Warnln("ASN invalid, remove and download")
+-			if err := os.Remove(C.Path.ASN()); err != nil {
+-				return fmt.Errorf("can't remove invalid ASN: %s", err.Error())
+-			}
+-			if err := downloadToPath(ASNUrl(), C.Path.ASN()); err != nil {
+-				return fmt.Errorf("can't download ASN: %s", err.Error())
+-			}
++		if err := ensureGeoFile(C.ASNName, ASNUrl()); err != nil {
++			return err
+@@ -205,0 +184,13 @@
++
++// Retire releases process-wide state before the embedder changes HomeDir.
++func Retire() {
++	ClearGeoIPCache()
++	ClearGeoSiteCache()
++	mmdb.Retire()
++	initGeoSite, initGeoIP, initASN = false, 0, false
++	geoSiteEnable.Store(false)
++	geoIpEnable.Store(false)
++	asnEnable.Store(false)
++	SetGeodataMode(false)
++	C.GeositeName, C.GeoipName, C.MMDBName, C.ASNName = "GeoSite.dat", "GeoIP.dat", "geoip.metadb", "ASN.mmdb"
++}
+--- a/component/resource/fetcher.go
++++ b/component/resource/fetcher.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"mishka_core/embedctx"
+ 	"io"
+ 	"io/fs"
+ 	"os"
+@@ -34,6 +35,8 @@
+ 	onUpdate     func(V)
+ 	watcher      *fswatch.Watcher
+ 	loadBufMutex sync.Mutex
++	workers      sync.WaitGroup
++	callbackMu   sync.Mutex
+ 	backoff      slowdown.Backoff
+ }
+ 
+@@ -171,6 +174,9 @@
+ 	if f.watcher != nil {
+ 		_ = f.watcher.Close()
+ 	}
++	f.workers.Wait()
++	f.callbackMu.Lock()
++	f.callbackMu.Unlock()
+ 	return nil
+ }
+ 
+@@ -224,12 +230,18 @@
+ 			return err
+ 		}
+ 	} else if f.interval > 0 {
+-		go f.pullLoop(forceUpdate)
++		f.workers.Add(1)
++		go func() { defer f.workers.Done(); f.pullLoop(forceUpdate) }()
+ 	}
+ 	return
+ }
+ 
+ func (f *Fetcher[V]) updateCallback(path string) {
++	f.callbackMu.Lock()
++	defer f.callbackMu.Unlock()
++	if f.ctx.Err() != nil {
++		return
++	}
+ 	f.updateWithLog()
+ }
+ 
+@@ -250,7 +262,7 @@
+ }
+ 
+ func NewFetcher[V any](name string, interval time.Duration, vehicle P.Vehicle, bundleFile BundleFile, parser Parser[V], onUpdate func(V)) *Fetcher[V] {
+-	ctx, cancel := context.WithCancel(context.Background())
++	ctx, cancel := context.WithCancel(embedctx.Current())
+ 	minBackoff := 10 * time.Second
+ 	if interval < minBackoff {
+ 		minBackoff = interval
+--- a/component/updater/update_geo.go
++++ b/component/updater/update_geo.go
+@@ -4,0 +5 @@
++	"crypto/md5"
+@@ -6,0 +8,2 @@
++	"io"
++	"mishka_core/embedctx"
+@@ -46,0 +50,14 @@
++// 与 HTTPVehicle 的 ETag 内容哈希一致。并发更新多个数据库时不把旧库完整读入内存。
++func existingGeoHash(path string) (hash utils.HashType) {
++	f, err := os.Open(path)
++	if err != nil {
++		return
++	}
++	defer f.Close()
++	digest := md5.New()
++	if _, err := io.Copy(digest, f); err == nil {
++		_ = hash.UnmarshalBinary(digest.Sum(nil))
++	}
++	return
++}
++
+@@ -48,6 +65,3 @@
+-	vehicle := resource.NewHTTPVehicle(geodata.MmdbUrl(), C.Path.MMDB(), "", nil, defaultHttpTimeout, 0)
+-	var oldHash utils.HashType
+-	if buf, err := os.ReadFile(vehicle.Path()); err == nil {
+-		oldHash = utils.MakeHash(buf)
+-	}
+-	data, hash, err := vehicle.Read(context.Background(), oldHash)
++	vehicle := resource.NewHTTPVehicle(geodata.MmdbUrl(), C.Path.Resolve(C.MMDBName), "", nil, defaultHttpTimeout, 0)
++	oldHash := existingGeoHash(C.Path.MMDB())
++	data, hash, err := vehicle.Read(embedctx.Current(), oldHash)
+@@ -70,2 +83,0 @@
+-	defer mmdb.ReloadIP()
+-	mmdb.IPInstance().Reader.Close() //  mmdb is loaded with mmap, so it needs to be closed before overwriting the file
+@@ -74,0 +87 @@
++	mmdb.ReloadIP()
+@@ -79,6 +92,3 @@
+-	vehicle := resource.NewHTTPVehicle(geodata.ASNUrl(), C.Path.ASN(), "", nil, defaultHttpTimeout, 0)
+-	var oldHash utils.HashType
+-	if buf, err := os.ReadFile(vehicle.Path()); err == nil {
+-		oldHash = utils.MakeHash(buf)
+-	}
+-	data, hash, err := vehicle.Read(context.Background(), oldHash)
++	vehicle := resource.NewHTTPVehicle(geodata.ASNUrl(), C.Path.Resolve(C.ASNName), "", nil, defaultHttpTimeout, 0)
++	oldHash := existingGeoHash(C.Path.ASN())
++	data, hash, err := vehicle.Read(embedctx.Current(), oldHash)
+@@ -101,2 +110,0 @@
+-	defer mmdb.ReloadASN()
+-	mmdb.ASNInstance().Reader.Close() //  mmdb is loaded with mmap, so it needs to be closed before overwriting the file
+@@ -105,0 +114 @@
++	mmdb.ReloadASN()
+@@ -113,5 +122,2 @@
+-	var oldHash utils.HashType
+-	if buf, err := os.ReadFile(vehicle.Path()); err == nil {
+-		oldHash = utils.MakeHash(buf)
+-	}
+-	data, hash, err := vehicle.Read(context.Background(), oldHash)
++	oldHash := existingGeoHash(vehicle.Path())
++	data, hash, err := vehicle.Read(embedctx.Current(), oldHash)
+@@ -141,7 +147,3 @@
+-
+-	vehicle := resource.NewHTTPVehicle(geodata.GeoSiteUrl(), C.Path.GeoSite(), "", nil, defaultHttpTimeout, 0)
+-	var oldHash utils.HashType
+-	if buf, err := os.ReadFile(vehicle.Path()); err == nil {
+-		oldHash = utils.MakeHash(buf)
+-	}
+-	data, hash, err := vehicle.Read(context.Background(), oldHash)
++	vehicle := resource.NewHTTPVehicle(geodata.GeoSiteUrl(), C.Path.Resolve(C.GeositeName), "", nil, defaultHttpTimeout, 0)
++	oldHash := existingGeoHash(C.Path.GeoSite())
++	data, hash, err := vehicle.Read(embedctx.Current(), oldHash)
+@@ -198 +200 @@
+-	if updatingGeo.Load() {
++	if !updatingGeo.CompareAndSwap(false, true) {
+@@ -202 +203,0 @@
+-	updatingGeo.Store(true)
+@@ -215,21 +216,17 @@
+-func getUpdateTime() (time time.Time, err error) {
+-	filesToCheck := []string{
+-		C.Path.GeoIP(),
+-		C.Path.MMDB(),
+-		C.Path.ASN(),
+-		C.Path.GeoSite(),
+-	}
+-
+-	for _, file := range filesToCheck {
+-		var fileInfo os.FileInfo
+-		fileInfo, err = os.Stat(file)
+-		if err == nil {
+-			return fileInfo.ModTime(), nil
+-		}
+-	}
+-
+-	return
+-}
+-
+-func RegisterGeoUpdater() {
+-	if updateInterval <= 0 {
++func needsGeoUpdate(interval time.Duration) bool {
++	stale := func(path string) bool {
++		info, err := os.Stat(path)
++		return err != nil || time.Since(info.ModTime()) >= interval
++	}
++	if geodata.GeoIpEnable() {
++		if geodata.GeodataMode() && stale(C.Path.GeoIP()) || !geodata.GeodataMode() && stale(C.Path.MMDB()) {
++			return true
++		}
++	}
++	return geodata.ASNEnable() && stale(C.Path.ASN()) || geodata.GeoSiteEnable() && stale(C.Path.GeoSite())
++}
++
++func RegisterGeoUpdater() { go RunGeoUpdater(context.Background()) }
++func RunGeoUpdater(ctx context.Context) {
++	interval := time.Duration(updateInterval) * time.Hour
++	if interval <= 0 {
+@@ -239,8 +236,13 @@
+-
+-	go func() {
+-		ticker := time.NewTicker(time.Duration(updateInterval) * time.Hour)
+-		defer ticker.Stop()
+-
+-		lastUpdate, err := getUpdateTime()
+-		if err != nil {
+-			log.Errorln("[GEO] Get GEO database update time error: %s", err.Error())
++	ticker := time.NewTicker(interval)
++	defer ticker.Stop()
++	update := func() {
++		if err := UpdateGeoDatabases(); err != nil {
++			log.Errorln("[GEO] Failed to update GEO database: %s", err)
++		}
++	}
++	if ctx.Err() == nil && needsGeoUpdate(interval) {
++		update()
++	}
++	for {
++		select {
++		case <-ctx.Done():
+@@ -248,19 +250,5 @@
+-		}
+-
+-		log.Infoln("[GEO] last update time %s", lastUpdate)
+-		if lastUpdate.Add(time.Duration(updateInterval) * time.Hour).Before(time.Now()) {
+-			log.Infoln("[GEO] Database has not been updated for %v, update now", time.Duration(updateInterval)*time.Hour)
+-			if err := UpdateGeoDatabases(); err != nil {
+-				log.Errorln("[GEO] Failed to update GEO database: %s", err.Error())
+-				return
+-			}
+-		}
+-
+-		for range ticker.C {
+-			log.Infoln("[GEO] updating database every %d hours", updateInterval)
+-			if err := UpdateGeoDatabases(); err != nil {
+-				log.Errorln("[GEO] Failed to update GEO database: %s", err.Error())
+-			}
+-		}
+-	}()
+-}
++		case <-ticker.C:
++			update()
++		}
++	}
++}
+--- a/ntp/ntp/service.go
++++ b/ntp/ntp/service.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"mishka_core/embedctx"
+ 	"sync"
+ 	"time"
+ 
+@@ -19,6 +20,7 @@
+ var globalMu sync.Mutex
+ 
+ type Service struct {
++	workers        sync.WaitGroup
+ 	server         M.Socksaddr
+ 	dialer         proxydialer.SingDialer
+ 	ticker         *time.Ticker
+@@ -36,7 +38,7 @@
+ 	if server == "" || interval <= 0 {
+ 		return
+ 	}
+-	ctx, cancel := context.WithCancel(context.Background())
++	ctx, cancel := context.WithCancel(embedctx.Current())
+ 	var cDialer C.Dialer = dialer.NewDialer()
+ 	if dialerProxy != "" {
+ 		cDialer = proxydialer.NewByName(dialerProxy, tunnel)
+@@ -54,12 +56,14 @@
+ 
+ func (srv *Service) Start() {
+ 	log.Infoln("NTP service start, sync system time is %t", srv.syncSystemTime)
+-	go srv.loopUpdate()
++	srv.workers.Add(1)
++	go func() { defer srv.workers.Done(); srv.loopUpdate() }()
+ }
+ 
+ func (srv *Service) Stop() {
+ 	log.Infoln("NTP service stop")
+ 	srv.cancel()
++	srv.workers.Wait()
+ }
+ 
+ func (srv *Service) update() error {
+--- a/rules/common/geoip.go
++++ b/rules/common/geoip.go
+@@ -86 +86 @@
+-	codes := mmdb.IPInstance().LookupCode(ip.AsSlice())
++	codes := mmdb.LookupCode(ip.AsSlice())
+@@ -116 +116 @@
+-	codes := mmdb.IPInstance().LookupCode(ip.AsSlice())
++	codes := mmdb.LookupCode(ip.AsSlice())
+@@ -142 +142 @@
+-	codes := mmdb.IPInstance().LookupCode(ip.AsSlice())
++	codes := mmdb.LookupCode(ip.AsSlice())
+--- a/rules/common/ipasn.go
++++ b/rules/common/ipasn.go
+@@ -31 +31 @@
+-	asn, aso := mmdb.ASNInstance().LookupASN(ip.AsSlice())
++	asn, aso := mmdb.LookupASN(ip.AsSlice())

@@ -38,7 +38,6 @@ import top.yukonga.mishka.ui.util.horizontalCutoutPadding
 import top.yukonga.mishka.util.formatUptime
 import top.yukonga.mishka.viewmodel.HomeUiState
 import top.yukonga.mishka.viewmodel.HomeViewModel
-import top.yukonga.mishka.viewmodel.MemorySnapshot
 import top.yukonga.mishka.viewmodel.SpeedSnapshot
 import top.yukonga.mishka.viewmodel.SystemInfoSnapshot
 import top.yukonga.mishka.viewmodel.TrafficHistory
@@ -69,7 +68,6 @@ fun HomeScreen(
     // 高频字段拆成独立 Flow：1Hz 推送仍会重组 HomeScreen 本体与 LazyColumn 的 content lambda，
     // 但只有拿到新值的那个 Section 参数变了，其余全部 skip，实际重绘收在对应 Section 内
     val speed by (viewModel?.speedState?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(SpeedSnapshot()) })
-    val memory by (viewModel?.memoryState?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(MemorySnapshot()) })
     val systemInfo by (viewModel?.systemInfoState?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(SystemInfoSnapshot()) })
     val uptimeSeconds by (viewModel?.uptimeState?.collectAsStateWithLifecycle() ?: remember { mutableLongStateOf(-1L) })
     val uptime = formatUptime(uptimeSeconds)
@@ -84,7 +82,6 @@ fun HomeScreen(
         bottomPadding = bottomPadding,
         uiState = uiState,
         speed = speed,
-        memory = memory,
         systemInfo = systemInfo,
         uptime = uptime,
         startupProgress = startupProgress,
@@ -112,7 +109,6 @@ private fun HomeScreenContent(
     bottomPadding: Dp = 0.dp,
     uiState: HomeUiState = HomeUiState(),
     speed: SpeedSnapshot = SpeedSnapshot(),
-    memory: MemorySnapshot = MemorySnapshot(),
     systemInfo: SystemInfoSnapshot = SystemInfoSnapshot(),
     uptime: String = "",
     startupProgress: StartupProgress? = null,
@@ -220,7 +216,6 @@ private fun HomeScreenContent(
                                         },
                                     )
                                     SystemCardsContent(
-                                        memory = memory,
                                         systemInfo = systemInfo,
                                     )
                                     if (!hasSubscriptionQuota) {
@@ -258,7 +253,6 @@ private fun HomeScreenContent(
                         },
                     )
                     systemCardsSection(
-                        memory = memory,
                         systemInfo = systemInfo,
                     )
                     quickEntriesSection(
@@ -329,15 +323,12 @@ private fun HomeScreenRunningPreview() {
                     seq = 60,
                 ),
             ),
-            memory = MemorySnapshot(
-                ramUsage = "38.4 MB",
-                ramTotal = "284 MB",
-            ),
             systemInfo = SystemInfoSnapshot(
                 localIp = "172.19.0.1",
                 interfaceName = "tun0",
                 addressType = NetworkAddressType.Tun,
                 cpuUsage = "1.2%",
+                memoryPss = "38.4 MB",
             ),
         )
     }
@@ -371,15 +362,12 @@ private fun HomeScreenRunningWidePreview() {
                     seq = 60,
                 ),
             ),
-            memory = MemorySnapshot(
-                ramUsage = "38.4 MB",
-                ramTotal = "284 MB",
-            ),
             systemInfo = SystemInfoSnapshot(
                 localIp = "172.19.0.1",
                 interfaceName = "tun0",
                 addressType = NetworkAddressType.Tun,
                 cpuUsage = "1.2%",
+                memoryPss = "38.4 MB",
             ),
         )
     }
@@ -413,15 +401,12 @@ private fun HomeScreenRunningTabletPreview() {
                     seq = 60,
                 ),
             ),
-            memory = MemorySnapshot(
-                ramUsage = "38.4 MB",
-                ramTotal = "284 MB",
-            ),
             systemInfo = SystemInfoSnapshot(
                 localIp = "172.19.0.1",
                 interfaceName = "tun0",
                 addressType = NetworkAddressType.Tun,
                 cpuUsage = "1.2%",
+                memoryPss = "38.4 MB",
             ),
         )
     }

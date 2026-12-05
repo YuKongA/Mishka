@@ -7,8 +7,6 @@ import kotlinx.serialization.Serializable
 data class MihomoConfig(
     val port: Int = 0,
     @SerialName("socks-port") val socksPort: Int = 0,
-    @SerialName("redir-port") val redirPort: Int = 0,
-    @SerialName("tproxy-port") val tproxyPort: Int = 0,
     @SerialName("mixed-port") val mixedPort: Int = 0,
     @SerialName("allow-lan") val allowLan: Boolean = false,
     @SerialName("bind-address") val bindAddress: String = "",
@@ -28,7 +26,6 @@ data class MihomoConfig(
 data class TunConfig(
     val enable: Boolean = false,
     val stack: String = "mixed",
-    val device: String = "",
 )
 
 @Serializable

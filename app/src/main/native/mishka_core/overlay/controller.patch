@@ -1,0 +1,103 @@
+--- a/hub/route/connections.go
++++ b/hub/route/connections.go
+@@ -61,9 +61,17 @@
+ 		return
+ 	}
+ 
++	if interval <= 0 {
++		return
++	}
+ 	tick := time.NewTicker(time.Millisecond * time.Duration(interval))
+ 	defer tick.Stop()
+-	for range tick.C {
++	for {
++		select {
++		case <-r.Context().Done():
++			return
++		case <-tick.C:
++		}
+ 		if err := sendSnapshot(); err != nil {
+ 			break
+ 		}
+--- a/hub/route/proxies.go
++++ b/hub/route/proxies.go
+@@ -122,7 +122,7 @@
+ 
+ 	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
+ 
+-	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(timeout))
++	ctx, cancel := context.WithTimeout(r.Context(), time.Millisecond*time.Duration(timeout))
+ 	defer cancel()
+ 
+ 	delay, err := proxy.URLTest(ctx, url, expectedStatus)
+--- a/hub/route/server.go
++++ b/hub/route/server.go
+@@ -388,7 +388,12 @@
+ 	t := statistic.DefaultManager
+ 	buf := &bytes.Buffer{}
+ 	var err error
+-	for range tick.C {
++	for {
++		select {
++		case <-r.Context().Done():
++			return
++		case <-tick.C:
++		}
+ 		buf.Reset()
+ 		up, down := t.Now()
+ 		upTotal, downTotal := t.Total()
+@@ -435,7 +440,12 @@
+ 	buf := &bytes.Buffer{}
+ 	var err error
+ 	first := true
+-	for range tick.C {
++	for {
++		select {
++		case <-r.Context().Done():
++			return
++		case <-tick.C:
++		}
+ 		buf.Reset()
+ 
+ 		inuse := t.Memory()
+@@ -527,7 +537,18 @@
+ 		close(ch)
+ 	}()
+ 
+-	for logM := range ch {
++	for {
++		var logM log.Event
++		select {
++		case <-r.Context().Done():
++			return
++		case event, ok := <-ch:
++			if !ok {
++				return
++			}
++			logM = event
++		}
++
+ 		if logM.LogLevel < level {
+ 			continue
+ 		}
+@@ -572,3 +593,7 @@
+ func version(w http.ResponseWriter, r *http.Request) {
+ 	render.JSON(w, r, render.M{"meta": C.Meta, "version": C.Version})
+ }
++
++func EmbeddedHandler(secret string, cors Cors) http.Handler {
++	return router(false, secret, "", cors)
++}
+--- a/hub/route/upgrade.go
++++ b/hub/route/upgrade.go
+@@ -14,7 +14,9 @@
+ 
+ func upgradeRouter() http.Handler {
+ 	r := chi.NewRouter()
+-	r.Post("/ui", updateUI)
++	if !embedMode {
++		r.Post("/ui", updateUI)
++	}
+ 	if !embedMode { // disallow upgrade core/geo in embed mode
+ 		r.Post("/", upgradeCore)
+ 		r.Post("/geo", updateGeoDatabases)

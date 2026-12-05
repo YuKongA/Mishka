@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/adapter/outbound"
+	"mishka_core/embedctx"
 	"github.com/metacubex/mihomo/component/auth"
 	"github.com/metacubex/mihomo/component/process"
 	C "github.com/metacubex/mihomo/constant"
@@ -51,6 +53,9 @@ func TestVPNGatewayIndependentOfFakeIP(t *testing.T) {
 }
 
 func TestVPNHTTPListenerIgnoresSubscriptionAuthAndACL(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	embedctx.Set(ctx)
+	defer func() { cancel(); embedctx.Drain() }()
 	oldAuth := authStore.Default.Authenticator()
 	oldAllowed, oldDisallowed := inbound.AllowedIPs(), inbound.DisAllowedIPs()
 	oldProxies, oldProviders, oldMode := tunnel.Proxies(), tunnel.Providers(), tunnel.Mode()
