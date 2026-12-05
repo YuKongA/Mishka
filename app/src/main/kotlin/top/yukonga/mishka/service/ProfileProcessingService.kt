@@ -81,7 +81,7 @@ class ProfileProcessingService : Service() {
                             val dns = launch { observer.observe().collect { MishkaCoreBridge.updateSystemDns(it) } }
                             try {
                                 MishkaCoreBridge.fetchAndValid(stage.path, data.getString("url").orEmpty(),
-                                    data.getBoolean("force"), data.getString("proxy"), data.getString("ua").orEmpty(),
+                                    data.getBoolean("force"), data.getString("profileEgress"), data.getString("ua").orEmpty(),
                                     data.getString("key").orEmpty()) { p ->
                                     reply.send(ProfileProtocol.message(ProfileProtocol.PROGRESS, id, Bundle().apply {
                                         putString("action", p.action.take(ProfileProtocol.TEXT_LIMIT))

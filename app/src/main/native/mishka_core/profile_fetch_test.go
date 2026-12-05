@@ -30,7 +30,7 @@ func TestProfileFetchCancellationStopsDownloadBeforeReturn(t *testing.T) {
 	dir := t.TempDir()
 	done := make(chan error, 1)
 	go func() {
-		_, err := runFetchAndValid(ctx, 1, dir, server.URL, true, "", "test-agent")
+		_, err := runFetchAndValid(ctx, 1, dir, server.URL, true, nil, "test-agent")
 		done <- err
 	}()
 	select {
@@ -72,7 +72,7 @@ func TestEncryptedProfileValidationKeepsCiphertextAndRestoresHome(t *testing.T) 
 	}
 	age.SetGlobalSecretKeys(secret)
 	defer age.SetGlobalSecretKeys()
-	if _, err := runFetchAndValid(context.Background(), 2, dir, "", false, "", ""); err != nil {
+	if _, err := runFetchAndValid(context.Background(), 2, dir, "", false, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if C.Path.HomeDir() != home {

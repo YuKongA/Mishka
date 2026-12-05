@@ -1,33 +1,32 @@
 package top.yukonga.mishka.data.repository
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
 import top.yukonga.mishka.data.api.MihomoConnectionManager
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProxyServiceBridge
 import top.yukonga.mishka.platform.ProxyState
 import top.yukonga.mishka.platform.StorageKeys
+import java.io.File
 
-/**
- * 订阅下载代理 URL 解析器。
- *
- * 返回 `http://127.0.0.1:<mixed-port>` 或 null（不走代理）。
- * 走代理的前提：① 用户开关启用 ② mihomo 正在运行 ③ mixed-port 能解析出来。
- *
- * 从当前转发会话读取实际监听端口，不把尚未应用的用户设置当作运行状态。
- */
+/** 订阅校验使用 VPN 内核的内部出站；测速和图标仍使用 HTTP 入口。 */
 class SubscriptionProxyResolver(
     private val storage: PlatformStorage,
     private val connections: MihomoConnectionManager,
 ) {
-    /**
-     * @param requireUserToggle 是否受 [StorageKeys.SUBSCRIPTION_UPDATE_VIA_PROXY] 开关约束。
-     * 订阅下载传 true；图标等通用资源下载传 false（只要代理运行就走本机代理）。
-     */
-    suspend fun resolve(requireUserToggle: Boolean = true): String? {
-        if (requireUserToggle) {
-            val enabled = storage.getString(StorageKeys.SUBSCRIPTION_UPDATE_VIA_PROXY, "true") == "true"
-            if (!enabled) return null
+    // null 表示直连；空字符串表示请求走代理但通道未就绪，只有拨号时才报错。
+    internal fun prepareProfileEgress(stage: File): String? {
+        if (storage.getString(StorageKeys.SUBSCRIPTION_UPDATE_VIA_PROXY, "true") != "true") return null
+        val status = ProxyServiceBridge.state.value
+        if (status.state != ProxyState.Running) return null
+        val egress = status.profileEgress ?: return ""
+        if (status.profileTrustCertificates.isNotEmpty()) {
+            File(stage, ".mishka/trust.json").writeText(Json.encodeToString(status.profileTrustCertificates))
         }
+        return egress
+    }
+
+    suspend fun resolveMixedPort(): String? {
         val bridge = ProxyServiceBridge.state.value
         if (bridge.state != ProxyState.Running) return null
 

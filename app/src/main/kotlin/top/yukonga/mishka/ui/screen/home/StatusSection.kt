@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import top.yukonga.mishka.BuildConfig
 import top.yukonga.mishka.R
 import top.yukonga.mishka.platform.StartupProgress
+import top.yukonga.mishka.platform.StartupStage
 import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.GlassDialogTextButton
 import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
@@ -430,13 +431,33 @@ private fun tunStackLabel(stack: String): String =
     TUN_STACK_OPTIONS.firstOrNull { it.first == stack.lowercase() }?.second ?: stack.ifEmpty { "--" }
 
 @Composable
-private fun startupProgressLabel(progress: StartupProgress): String = stringResource(
-    when (progress) {
-        StartupProgress.Preparing -> R.string.home_startup_preparing
-        StartupProgress.EstablishingVpn -> R.string.home_startup_establishing_vpn
-        StartupProgress.StartingCore -> R.string.home_startup_starting_core
-    },
-)
+private fun startupProgressLabel(progress: StartupProgress): String = when (progress.stage) {
+    StartupStage.Preparing -> stringResource(R.string.home_startup_preparing)
+    StartupStage.EstablishingVpn -> stringResource(R.string.home_startup_establishing_vpn)
+    StartupStage.StartingCore -> stringResource(R.string.home_startup_starting_core)
+    StartupStage.ParsingConfig -> stringResource(R.string.home_startup_parsing_config)
+    StartupStage.DownloadingGeo -> stringResource(R.string.home_startup_downloading_geo, progress.detail)
+    StartupStage.LoadingGeo -> if (progress.current > 0) {
+        stringResource(R.string.home_startup_loading_geo_count, progress.detail, progress.current)
+    } else {
+        stringResource(R.string.home_startup_loading_geo, progress.detail)
+    }
+
+    StartupStage.ApplyingRules -> stringResource(R.string.home_startup_applying_rules)
+    StartupStage.StartingDns -> stringResource(R.string.home_startup_starting_dns)
+    StartupStage.StartingListeners -> stringResource(R.string.home_startup_starting_listeners)
+    StartupStage.LoadingProxyProviders -> if (progress.detail.isEmpty()) {
+        stringResource(R.string.home_startup_proxy_provider_count, progress.current, progress.total)
+    } else {
+        stringResource(R.string.home_startup_proxy_provider, progress.current, progress.total, progress.detail)
+    }
+
+    StartupStage.LoadingRuleProviders -> if (progress.detail.isEmpty()) {
+        stringResource(R.string.home_startup_rule_provider_count, progress.current, progress.total)
+    } else {
+        stringResource(R.string.home_startup_rule_provider, progress.current, progress.total, progress.detail)
+    }
+}
 
 /**
  * 单选弹窗：点选即生效并自行关闭，底部只留取消。

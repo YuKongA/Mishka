@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
         val iconProxyResolver: SubscriptionProxyResolver = get()
         val appScope: CoroutineScope = get()
         top.yukonga.mishka.ui.platform.IconLoader.init(appScope) {
-            iconProxyResolver.resolve(requireUserToggle = false)
+            iconProxyResolver.resolveMixedPort()
         }
 
         logViewModel = get()

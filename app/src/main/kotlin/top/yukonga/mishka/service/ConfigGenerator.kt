@@ -15,12 +15,25 @@ object ConfigGenerator {
         val ageSecretKey: String,
         val externalController: String,
         val fallbackSecret: String,
+        val profileEgress: String,
         val gateway: String,
         val networkHandle: Long,
         val systemDns: List<String>,
     )
 
+    @Serializable
+    internal data class SessionResult(
+        val secret: String,
+        val profileEgress: String? = null,
+        val trustCertificates: List<String> = emptyList(),
+    )
+
     private val json = Json { explicitNulls = false }
+
+    internal fun decodeResult(result: String): SessionResult {
+        if (result.startsWith("error: ")) error(result.removePrefix("error: "))
+        return json.decodeFromString(result)
+    }
 
     internal fun encode(config: SessionConfig): String = json.encodeToString(config)
 

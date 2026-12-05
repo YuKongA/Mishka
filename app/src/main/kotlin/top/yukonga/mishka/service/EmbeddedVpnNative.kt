@@ -7,6 +7,9 @@ import android.net.InetAddresses
 import android.net.VpnService
 import android.system.OsConstants
 import androidx.annotation.Keep
+import top.yukonga.mishka.platform.ProxyServiceBridge
+import top.yukonga.mishka.platform.StartupProgress
+import top.yukonga.mishka.platform.StartupStage
 import java.net.Inet6Address
 import java.net.InetSocketAddress
 
@@ -28,10 +31,15 @@ internal fun resolveUidPackageName(uid: Int, packageInfos: Collection<PackageInf
     }
 }
 
-/** Called synchronously on native dialer and rule lookup threads. */
+/** Called synchronously from the native session, including on Go worker threads. */
 @Keep
 class VpnCallbacks(private val vpn: VpnService) {
     private val connectivity = requireNotNull(vpn.getSystemService(ConnectivityManager::class.java))
+
+    fun reportStartup(stage: Int, detail: ByteArray?, current: Int, total: Int) {
+        val phase = StartupStage.entries[stage]
+        ProxyServiceBridge.updateStartupProgress(StartupProgress(phase, detail?.decodeToString().orEmpty(), current, total))
+    }
 
     fun protectSocket(fd: Int): Boolean = try {
         vpn.protect(fd)

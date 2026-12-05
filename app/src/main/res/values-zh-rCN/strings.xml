@@ -57,11 +57,8 @@
     <!-- Service Errors -->
     <string name="error_vpn_denied">VPN 权限被拒绝</string>
     <string name="error_vpn_no_selected_apps">请至少选择一个已安装且不是 Mishka 的应用，再启动 VPN</string>
-    <string name="error_vpn_not_ready">VPN 启动未完成，或控制 API 不可用</string>
-    <string name="error_start_failed">启动失败</string>
     <string name="error_generic_start_failed">启动失败: %1$s</string>
     <string name="error_foreground_failed">前台服务启动失败: %1$s</string>
-    <string name="error_tun_init_failed">TUN 初始化失败: %1$s</string>
     <string name="error_no_active_profile">没有可用的订阅，请先导入订阅再启动代理</string>
 
     <!-- Navigation -->
@@ -114,6 +111,17 @@
     <string name="home_startup_preparing">准备运行环境</string>
     <string name="home_startup_establishing_vpn">建立 VPN 通道</string>
     <string name="home_startup_starting_core">启动内核</string>
+    <string name="home_startup_parsing_config">解析配置</string>
+    <string name="home_startup_downloading_geo">下载 %1$s</string>
+    <string name="home_startup_loading_geo">加载 %1$s</string>
+    <string name="home_startup_loading_geo_count">加载 %1$s（%2$d 条）</string>
+    <string name="home_startup_applying_rules">应用分流规则</string>
+    <string name="home_startup_starting_dns">启动 DNS</string>
+    <string name="home_startup_starting_listeners">启动监听器</string>
+    <string name="home_startup_proxy_provider">加载代理集 %1$d/%2$d：%3$s</string>
+    <string name="home_startup_rule_provider">加载规则集 %1$d/%2$d：%3$s</string>
+    <string name="home_startup_proxy_provider_count">加载代理集 %1$d/%2$d</string>
+    <string name="home_startup_rule_provider_count">加载规则集 %1$d/%2$d</string>
 
     <!-- Home - Action Buttons -->
     <string name="home_restart">重启</string>
@@ -134,10 +142,6 @@
 
     <!-- Home - Latency -->
     <string name="home_latency">延迟</string>
-    <string name="home_latency_untested">未测试</string>
-    <string name="home_latency_normal">正常</string>
-    <string name="home_latency_partial">部分</string>
-    <string name="home_latency_abnormal">异常</string>
     <string name="home_latency_not_via_rules">未走规则</string>
 
     <!-- Home - Overview -->

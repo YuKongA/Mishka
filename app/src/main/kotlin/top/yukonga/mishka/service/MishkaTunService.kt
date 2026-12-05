@@ -30,6 +30,7 @@ import top.yukonga.mishka.platform.ProxyServiceController
 import top.yukonga.mishka.platform.ProxyServiceStatus
 import top.yukonga.mishka.platform.ProxyState
 import top.yukonga.mishka.platform.StartupProgress
+import top.yukonga.mishka.platform.StartupStage
 import top.yukonga.mishka.platform.StorageKeys
 import top.yukonga.mishka.platform.SystemDnsObserver
 import top.yukonga.mishka.service.TransitionWakeLock.releaseQuietly
@@ -193,7 +194,7 @@ class MishkaTunService : VpnService() {
         reserved = true
         val runGeneration = ++generation
         ProxyServiceBridge.updateState(
-            ProxyServiceStatus(ProxyState.Starting), StartupProgress.Preparing,
+            ProxyServiceStatus(ProxyState.Starting), StartupProgress(StartupStage.Preparing),
         )
         val startWakeLock = TransitionWakeLock.acquire(
             this,
@@ -251,6 +252,7 @@ class MishkaTunService : VpnService() {
             ageSecretKey = ageSecretKey,
             externalController = controllerAddress,
             fallbackSecret = UUID.randomUUID().toString(),
+            profileEgress = "@mishka-profile-${UUID.randomUUID()}",
             gateway = buildString {
                 append("${RuntimeOverrideBuilder.VPN_GATEWAY}/${RuntimeOverrideBuilder.VPN_PREFIX}")
                 if (ipv6) append(",${RuntimeOverrideBuilder.VPN_GATEWAY6}/${RuntimeOverrideBuilder.VPN_PREFIX6}")
@@ -272,22 +274,20 @@ class MishkaTunService : VpnService() {
                 host to port
             }
             currentCoroutineContext().ensureActive()
-            ProxyServiceBridge.updateStartupProgress(StartupProgress.EstablishingVpn)
+            ProxyServiceBridge.updateStartupProgress(StartupProgress(StartupStage.EstablishingVpn))
             val tun = establishVpn(storage, ipv6, proxyAddress) ?: error(getString(R.string.error_vpn_denied))
             tun.use {
                 currentCoroutineContext().ensureActive()
-                ProxyServiceBridge.updateStartupProgress(StartupProgress.StartingCore)
+                ProxyServiceBridge.updateStartupProgress(StartupProgress(StartupStage.StartingCore))
                 EmbeddedVpnNative.start(config, it.fd, http?.fd ?: -1, VpnCallbacks(this))
             }
         }
-        val effectiveSecret = when {
-            result.startsWith("ok: ") -> result.removePrefix("ok: ")
-            result.startsWith("error: ") -> error(result.removePrefix("error: "))
-            else -> error("Invalid VPN core startup response")
-        }
+        val session = ConfigGenerator.decodeResult(result)
         return ProxyServiceStatus(
-            ProxyState.Running, secret = effectiveSecret, externalController = controllerAddress,
+            ProxyState.Running, secret = session.secret, externalController = controllerAddress,
             startTime = Clock.System.now().toEpochMilliseconds(),
+            profileEgress = session.profileEgress,
+            profileTrustCertificates = session.trustCertificates,
         )
     }
 

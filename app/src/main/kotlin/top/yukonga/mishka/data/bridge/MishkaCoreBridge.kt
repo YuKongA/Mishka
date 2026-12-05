@@ -2,8 +2,8 @@ package top.yukonga.mishka.data.bridge
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -70,7 +70,7 @@ object MishkaCoreBridge {
         workDir: String,
         url: String,
         force: Boolean,
-        httpProxy: String?,
+        profileEgress: String?,
         userAgent: String,
         ageSecretKey: String,
         onProgress: suspend (CoreFetchProgress) -> Unit,
@@ -96,7 +96,7 @@ object MishkaCoreBridge {
             val raw = withContext(NonCancellable + Dispatchers.IO) {
                 nativeSetAgeSecretKey(ageSecretKey)
                 try {
-                    nativeFetchAndValid(workDir, url, force, httpProxy, userAgent, token)
+                    nativeFetchAndValid(workDir, url, force, profileEgress, userAgent, token)
                 } finally {
                     nativeDone.set(true)
                     nativeSetAgeSecretKey("")
@@ -153,7 +153,7 @@ object MishkaCoreBridge {
         workDir: String,
         url: String,
         force: Boolean,
-        httpProxy: String?,
+        profileEgress: String?,
         userAgent: String,
         token: Int,
     ): String?

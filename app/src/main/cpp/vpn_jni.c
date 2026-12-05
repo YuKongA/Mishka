@@ -15,6 +15,7 @@ typedef struct
     uintptr_t instance;
     int (*protect)(uintptr_t, int);
     int (*lookup)(uintptr_t, int, const char *, const char *, char *, int);
+    void (*startup)(uintptr_t, int, const char *, int, int, int);
 } vpn_callbacks;
 
 typedef struct
@@ -24,6 +25,7 @@ typedef struct
     jmethodID protect;
     jmethodID owner_uid;
     jmethodID package_name;
+    jmethodID startup;
     vpn_callbacks callbacks;
 } vpn_session;
 
@@ -108,6 +110,25 @@ static int lookup_owner(uintptr_t instance, int protocol, const char *source, co
     return uid;
 }
 
+static void report_startup(uintptr_t instance, int stage, const char *detail, int size, int current, int total)
+{
+    vpn_session *s = (vpn_session *)instance;
+    int attached;
+    JNIEnv *env = callback_env(s->vm, &attached);
+    if (!env)
+        return;
+    jbyteArray text = size > 0 ? (*env)->NewByteArray(env, size) : NULL;
+    if (text)
+        (*env)->SetByteArrayRegion(env, text, 0, size, (const jbyte *)detail);
+    if (!clear_exception(env))
+        (*env)->CallVoidMethod(env, s->platform, s->startup, stage, text, current, total);
+    clear_exception(env);
+    if (text)
+        (*env)->DeleteLocalRef(env, text);
+    if (attached)
+        (*s->vm)->DetachCurrentThread(s->vm);
+}
+
 static void release_session(JNIEnv *env, vpn_session *s)
 {
     if (s->platform)
@@ -155,7 +176,10 @@ Java_top_yukonga_mishka_service_EmbeddedVpnNative_start(JNIEnv *env, jobject sel
     s->package_name = (*env)->GetMethodID(env, cls, "packageForUid", "(I)Ljava/lang/String;");
     if (!s->package_name)
         goto failed;
-    s->callbacks = (vpn_callbacks){(uintptr_t)s, protect_socket, lookup_owner};
+    s->startup = (*env)->GetMethodID(env, cls, "reportStartup", "(I[BII)V");
+    if (!s->startup)
+        goto failed;
+    s->callbacks = (vpn_callbacks){(uintptr_t)s, protect_socket, lookup_owner, report_startup};
     // JNI modified UTF-8 无法透传代理名中的非 BMP 字符。用 Java 的标准 UTF-8 编码。
     jclass str = (*env)->FindClass(env, "java/lang/String");
     if (!str)

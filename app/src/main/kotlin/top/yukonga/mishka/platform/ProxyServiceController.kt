@@ -34,6 +34,8 @@ data class ProxyServiceStatus(
     val startTime: Long = 0L,
     // 发布方已自行 toast 过 errorMessage，UI 层不要重复提示
     val errorNotified: Boolean = false,
+    internal val profileEgress: String? = null,
+    internal val profileTrustCertificates: List<String> = emptyList(),
 )
 
 /** 外部 intent 请求的启停动作。 */

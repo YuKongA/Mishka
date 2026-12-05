@@ -105,14 +105,13 @@ class ProfileProcessor(
 
             try {
                 overrideStore.writeValidationSnapshot(stage)
-                val proxyUrl = if (snapshot.type == ProfileType.Url) proxyResolver.resolve() else null
 
                 val result = try {
                     worker.process(
                         stage = stage,
                         url = if (snapshot.type == ProfileType.Url) snapshot.source else "",
                         force = snapshot.type == ProfileType.Url,
-                        proxy = proxyUrl,
+                        profileEgress = proxyResolver.prepareProfileEgress(stage),
                         userAgent = snapshot.userAgent,
                         ageSecretKey = snapshot.ageSecretKey,
                         onProgress = { p -> onProgress(mapProgress(p)) },
@@ -180,7 +179,7 @@ class ProfileProcessor(
     private suspend fun validate(stage: File, userAgent: String, ageSecretKey: String) {
         overrideStore.writeValidationSnapshot(stage)
         try {
-            worker.process(stage, "", false, proxyResolver.resolve(), userAgent, ageSecretKey)
+            worker.process(stage, "", false, proxyResolver.prepareProfileEgress(stage), userAgent, ageSecretKey)
         } catch (e: MishkaCoreError) {
             throw ConfigValidationException(e.message.orEmpty().removePrefix("validate config:").trim())
         }

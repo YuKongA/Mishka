@@ -1,0 +1,12 @@
+--- a/component/geodata/utils.go
++++ b/component/geodata/utils.go
+@@ -10,0 +11 @@
++	"mishka_core/embedctx"
+@@ -98,0 +100 @@
++		embedctx.ReportStartup(embedctx.LoadingGeo, "GeoSite: "+matcherName, 0, 0)
+@@ -130,0 +133 @@
++		embedctx.ReportStartup(embedctx.LoadingGeo, "GeoSite: "+matcherName, len(domains), 0)
+@@ -171,0 +175 @@
++		embedctx.ReportStartup(embedctx.LoadingGeo, "GeoIP: "+country, 0, 0)
+@@ -179,0 +184 @@
++		embedctx.ReportStartup(embedctx.LoadingGeo, "GeoIP: "+country, len(cidrList), 0)

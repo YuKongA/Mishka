@@ -13,7 +13,6 @@ import kotlin.time.TimeSource
  * 按 mihomo 规则实测站点延迟：请求经本机 mixed-port 发出，出口由规则引擎决定，与用户真实访问该站点同一条路径。
  * `GET /proxies/{name}/delay` 对指定组的当前选中节点直接拨测、绕过规则匹配，做不到这点。
  *
- * Mishka 自身流量始终绕过 TUN，mixed-port 是唯一能让自己的请求经过 mihomo 的入口；
  * 端口解析不到时返回 [Unavailable]，由调用方决定降级方式。
  */
 class RuleLatencyTester(
@@ -24,7 +23,7 @@ class RuleLatencyTester(
      */
     suspend fun measure(url: String, timeoutMillis: Long): Int {
         // 只要代理在跑就走本机端口，与「订阅下载走代理」开关无关——此处测的是代理本身的连通性
-        val proxyUrl = proxyResolver.resolve(requireUserToggle = false) ?: return Unavailable
+        val proxyUrl = proxyResolver.resolveMixedPort() ?: return Unavailable
         // 每次新建 client：复用连接池会省掉 TCP 握手，让重复刷新测出的数字逐次偏低，口径不稳
         val client = buildClient(proxyUrl, timeoutMillis)
         return try {

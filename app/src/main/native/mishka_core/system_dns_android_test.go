@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"mishka_core/embedctx"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/dns"
 	D "github.com/miekg/dns"
+	"mishka_core/embedctx"
 )
 
 // 正 TTL 让缺失缓存失效的错误可观测；查询走真实 loopback UDP，而非替换 resolver。
@@ -222,9 +222,14 @@ rules: ['MATCH,DIRECT']
 	defer s.stop()
 	gate := waitingRuleProvider{cfg.RuleProviders["waiting"], make(chan struct{}), make(chan struct{})}
 	cfg.RuleProviders["waiting"] = gate
-	applied := make(chan struct{})
-	go func() { s.applyConfig(cfg); close(applied) }()
-	defer func() { close(gate.release); <-applied }()
+	applied := make(chan error, 1)
+	go func() { applied <- s.applyConfig(cfg); close(applied) }()
+	defer func() {
+		close(gate.release)
+		if err := <-applied; err != nil {
+			t.Error(err)
+		}
+	}()
 	select {
 	case <-gate.entered:
 	case <-time.After(3 * time.Second):

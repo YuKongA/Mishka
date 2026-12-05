@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"sync"
 
-	"mishka_core/embedctx"
 	"github.com/metacubex/mihomo/component/age"
 	"github.com/metacubex/mihomo/component/geodata"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
@@ -29,10 +28,12 @@ import (
 	"github.com/metacubex/mihomo/listener"
 	"github.com/metacubex/mihomo/listener/inner"
 	"github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/ntp/ntp"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"golang.org/x/sys/unix"
+	"mishka_core/embedctx"
 )
 
 type vpnRequest struct {
@@ -41,25 +42,28 @@ type vpnRequest struct {
 	AgeSecretKey       string          `json:"ageSecretKey"`
 	ExternalController string          `json:"externalController"`
 	FallbackSecret     string          `json:"fallbackSecret"`
+	ProfileEgress      string          `json:"profileEgress"`
 	Gateway            string          `json:"gateway"`
 	SystemDNS          []string        `json:"systemDns"`
 	NetworkHandle      int64           `json:"networkHandle"`
 }
 
 type vpnSession struct {
-	ctx            context.Context
-	cancel         context.CancelFunc
-	networkVersion uint64
-	started        bool
-	ready          bool
-	starting       sync.WaitGroup
-	once           sync.Once
-	cfg            *config.Config
-	applied        bool
-	tun, http      io.Closer
-	systemListener *ownedListener
-	controller     *vpnController
-	geo            sync.WaitGroup
+	ctx               context.Context
+	cancel            context.CancelFunc
+	networkVersion    uint64
+	started           bool
+	ready             bool
+	starting          sync.WaitGroup
+	once              sync.Once
+	cfg               *config.Config
+	applied           bool
+	tun, http         io.Closer
+	systemListener    *ownedListener
+	controller        *vpnController
+	profileEgressDone <-chan struct{}
+	profileEgress     string
+	geo               sync.WaitGroup
 }
 
 var sessions struct {
@@ -116,8 +120,13 @@ func mishkaStartVPN(request *C.char, tunFD C.int, httpFD C.int, callbacks C.uint
 		if s.ctx.Err() != nil {
 			return "error: start cancelled"
 		}
+		result, _ := json.Marshal(struct {
+			Secret            string   `json:"secret"`
+			ProfileEgress     string   `json:"profileEgress,omitempty"`
+			TrustCertificates []string `json:"trustCertificates,omitempty"`
+		}{secret, s.profileEgress, s.cfg.TLS.CustomTrustCert})
 		s.ready = true
-		return "ok: " + secret
+		return string(result)
 	})
 }
 
@@ -140,6 +149,9 @@ func (s *vpnSession) stop() {
 		// 启动中的 provider 也可能在等内层连接，必须先断开再等启动返回。
 		closeTrackedConnections()
 		s.starting.Wait()
+		if s.profileEgressDone != nil {
+			<-s.profileEgressDone
+		}
 		if s.started {
 			setCallbacks(nil, 0)
 			tunnel.OnSuspend()
@@ -258,6 +270,7 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	installPlatformHooks()
 	setCallbacks(s.ctx, callbacks)
 	embedctx.Set(s.ctx)
+	defer embedctx.StartReporting(reportStartup)()
 	if err := updateNetwork(r.SystemDNS, r.NetworkHandle, &s.networkVersion); err != nil {
 		return "", err
 	}
@@ -267,6 +280,7 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	if r.AgeSecretKey != "" {
 		age.SetGlobalSecretKeys(r.AgeSecretKey)
 	}
+	embedctx.ReportStartup(embedctx.ParsingConfig, "", 0, 0)
 	data, err := readProfileConfig(configPath, r.AgeSecretKey)
 	if err != nil {
 		return "", err
@@ -297,7 +311,9 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	if err = s.ctx.Err(); err != nil {
 		return "", err
 	}
-	s.applyConfig(cfg)
+	if err = s.applyConfig(cfg); err != nil {
+		return "", err
+	}
 	if err = s.ctx.Err(); err != nil {
 		return "", err
 	}
@@ -305,6 +321,7 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	if ports.MixedPort != raw.MixedPort || ports.Port != raw.Port || ports.SocksPort != raw.SocksPort {
 		return "", errors.New("bind configured proxy port failed")
 	}
+	embedctx.ReportStartup(embedctx.StartingListeners, "", 0, 0)
 	opts := cfg.General.Tun
 	opts.Enable, opts.FileDescriptor = true, tunFD
 	tun, err := sing_tun.New(opts, tunnel.Tunnel)
@@ -328,6 +345,7 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	if err := s.controller.authenticate(s.ctx, raw.Secret); err != nil {
 		return "", fmt.Errorf("controller readiness: %w", err)
 	}
+	s.prepareProfileEgress(r.ProfileEgress)
 	if updater.GeoAutoUpdate() {
 		s.geo.Add(1)
 		go func() { defer s.geo.Done(); updater.RunGeoUpdater(s.ctx) }()
@@ -335,7 +353,15 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	return raw.Secret, nil
 }
 
-func (s *vpnSession) applyConfig(cfg *config.Config) {
+func (s *vpnSession) applyConfig(cfg *config.Config) error {
 	s.applied = true
-	executor.ApplyConfig(cfg, true)
+	return executor.ApplyConfigForVPN(cfg, true)
+}
+
+func (s *vpnSession) prepareProfileEgress(name string) {
+	if err := s.startProfileEgress(name); err != nil {
+		log.Warnln("Profile egress unavailable: %v", err)
+		return
+	}
+	s.profileEgress = name
 }

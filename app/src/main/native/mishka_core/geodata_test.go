@@ -37,7 +37,7 @@ func TestGeoIPValidatedSnapshotStartsOffline(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stage, "config.yaml"), []byte(profile), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runFetchAndValid(context.Background(), 1, stage, "", false, "", ""); err != nil {
+	if _, err := runFetchAndValid(context.Background(), 1, stage, "", false, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	server.Close()
@@ -98,7 +98,7 @@ func validateGeoSiteProfile(t *testing.T, profile string) error {
 	if err := os.WriteFile(filepath.Join(stage, "config.yaml"), []byte(profile), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := runFetchAndValid(context.Background(), 1, stage, "", false, "", "")
+	_, err := runFetchAndValid(context.Background(), 1, stage, "", false, nil, "")
 	return err
 }
 

@@ -1,5 +1,6 @@
 package top.yukonga.mishka.platform
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -8,11 +9,28 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class StartupProgress {
+// 顺序与原生 embedctx 的阶段编号一致。
+enum class StartupStage {
     Preparing,
     EstablishingVpn,
     StartingCore,
+    ParsingConfig,
+    DownloadingGeo,
+    LoadingGeo,
+    ApplyingRules,
+    StartingDns,
+    StartingListeners,
+    LoadingProxyProviders,
+    LoadingRuleProviders,
 }
+
+@Immutable
+data class StartupProgress(
+    val stage: StartupStage,
+    val detail: String = "",
+    val current: Int = 0,
+    val total: Int = 0,
+)
 
 /**
  * 全局服务状态桥接。

@@ -57,11 +57,8 @@
     <!-- Service Errors -->
     <string name="error_vpn_denied">VPN 權限遭拒</string>
     <string name="error_vpn_no_selected_apps">請至少選取一個已安裝且不是 Mishka 的應用程式，再啟動 VPN</string>
-    <string name="error_vpn_not_ready">VPN 啟動未完成，或控制 API 無法使用</string>
-    <string name="error_start_failed">啟動失敗</string>
     <string name="error_generic_start_failed">啟動失敗: %1$s</string>
     <string name="error_foreground_failed">前景服務啟動失敗: %1$s</string>
-    <string name="error_tun_init_failed">TUN 初始化失敗: %1$s</string>
     <string name="error_no_active_profile">沒有可用的訂閱，請先匯入訂閱再啟動代理</string>
 
     <!-- Navigation -->
@@ -114,6 +111,17 @@
     <string name="home_startup_preparing">準備執行環境</string>
     <string name="home_startup_establishing_vpn">建立 VPN 通道</string>
     <string name="home_startup_starting_core">啟動核心</string>
+    <string name="home_startup_parsing_config">解析設定</string>
+    <string name="home_startup_downloading_geo">下載 %1$s</string>
+    <string name="home_startup_loading_geo">載入 %1$s</string>
+    <string name="home_startup_loading_geo_count">載入 %1$s（%2$d 筆）</string>
+    <string name="home_startup_applying_rules">套用分流規則</string>
+    <string name="home_startup_starting_dns">啟動 DNS</string>
+    <string name="home_startup_starting_listeners">啟動接聽程式</string>
+    <string name="home_startup_proxy_provider">載入代理集 %1$d/%2$d：%3$s</string>
+    <string name="home_startup_rule_provider">載入規則集 %1$d/%2$d：%3$s</string>
+    <string name="home_startup_proxy_provider_count">載入代理集 %1$d/%2$d</string>
+    <string name="home_startup_rule_provider_count">載入規則集 %1$d/%2$d</string>
 
     <!-- Home - Action Buttons -->
     <string name="home_restart">重新啟動</string>
@@ -134,10 +142,6 @@
 
     <!-- Home - Latency -->
     <string name="home_latency">延遲</string>
-    <string name="home_latency_untested">未測試</string>
-    <string name="home_latency_normal">正常</string>
-    <string name="home_latency_partial">部分</string>
-    <string name="home_latency_abnormal">異常</string>
     <string name="home_latency_not_via_rules">未經規則</string>
 
     <!-- Home - Overview -->

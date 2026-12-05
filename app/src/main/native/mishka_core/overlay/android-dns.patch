@@ -205,14 +205,79 @@
  
 --- a/hub/executor/executor.go
 +++ b/hub/executor/executor.go
-@@ -102,7 +102,9 @@
- 	updateSniffer(cfg.Sniffer)
- 	updateHosts(cfg.Hosts)
- 	updateGeneral(cfg.General, true)
+@@ -42,0 +43 @@
++	"mishka_core/embedctx"
+@@ -84,0 +86,8 @@
++	_ = applyConfig(cfg, force, nil)
++}
++
++func ApplyConfigForVPN(cfg *config.Config, force bool) error {
++	return applyConfig(cfg, force, func(pv P.RuleProvider) bool { return pv.Count() == 0 })
++}
++
++func applyConfig(cfg *config.Config, force bool, requiresInitial func(P.RuleProvider) bool) error {
+@@ -100,0 +110 @@
++	embedctx.ReportStartup(embedctx.ApplyingRules, "", 0, 0)
+@@ -105 +115,4 @@
 -	updateDNS(cfg.DNS, cfg.General.IPv6)
++	embedctx.ReportStartup(embedctx.StartingDNS, "", 0, 0)
 +	resolver.WithConfigLock(func() {
 +		updateDNS(cfg.DNS, cfg.General.IPv6)
 +	})
- 	updateNTP(cfg.NTP) // initialize NTP after DNS because an NTP server may be a hostname.
- 	updateListeners(cfg.General, cfg.Listeners, force)
- 	updateTun(cfg.General) // tun should not care "force"
+@@ -106,0 +120 @@
++	embedctx.ReportStartup(embedctx.StartingListeners, "", 0, 0)
+@@ -115 +129 @@
+-	loadProvider(cfg.Providers)
++	loadProvider(cfg.Providers, embedctx.LoadingProxyProviders, nil)
+@@ -117 +131,4 @@
+-	loadProvider(cfg.RuleProviders)
++	if err := loadProvider(cfg.RuleProviders, embedctx.LoadingRuleProviders, requiresInitial); err != nil {
++		tunnel.OnSuspend()
++		return err
++	}
+@@ -122,0 +140 @@
++	return nil
+@@ -318 +336,28 @@
+-func loadProvider[T P.Provider](providers map[string]T) {
++func loadProvider[T P.Provider](providers map[string]T, stage int, requiresInitial func(T) bool) error {
++	total := 0
++	for _, pv := range providers {
++		if pv.VehicleType() != P.Compatible {
++			total++
++		}
++	}
++	var progressMu sync.Mutex
++	completed := 0
++	active := make(map[string]struct{})
++	report := func(name string, finished bool) {
++		progressMu.Lock()
++		defer progressMu.Unlock()
++		if finished {
++			completed++
++			delete(active, name)
++			name = ""
++			for pending := range active {
++				name = pending
++				break
++			}
++		} else {
++			active[name] = struct{}{}
++		}
++		embedctx.ReportStartup(stage, name, completed, total)
++	}
++	var failed sync.Once
++	var failure error
+@@ -324,0 +370,2 @@
++			report(name, false)
++			defer report(name, true)
+@@ -326,0 +374,2 @@
++		// Initial 可能启动后台刷新，先记录配置是否已有内联兜底。
++		required := requiresInitial != nil && requiresInitial(pv)
+@@ -327,0 +377,5 @@
++			if required {
++				failed.Do(func() {
++					failure = fmt.Errorf("rule provider %q has no usable rules", name)
++				})
++			}
+@@ -352,0 +407 @@
++	return failure

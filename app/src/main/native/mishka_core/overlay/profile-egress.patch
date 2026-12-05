@@ -1,0 +1,8 @@
+--- a/component/http/http.go
++++ b/component/http/http.go
+@@ -15,0 +16 @@
++	"mishka_core/embedctx"
+@@ -80,0 +82,3 @@
++			if dial := embedctx.HTTPDialer(ctx); dial != nil {
++				return dial(ctx, network, address)
++			}

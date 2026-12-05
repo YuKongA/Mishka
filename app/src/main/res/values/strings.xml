@@ -59,11 +59,8 @@
     <!-- Service Errors -->
     <string name="error_vpn_denied">VPN permission denied</string>
     <string name="error_vpn_no_selected_apps">Select at least one installed app other than Mishka before starting VPN.</string>
-    <string name="error_vpn_not_ready">VPN startup did not complete or its control API is unavailable</string>
-    <string name="error_start_failed">Start failed</string>
     <string name="error_generic_start_failed">Start failed: %1$s</string>
     <string name="error_foreground_failed">Failed to start foreground service: %1$s</string>
-    <string name="error_tun_init_failed">TUN init failed: %1$s</string>
     <string name="error_no_active_profile">No active subscription. Please import a subscription before starting the proxy.</string>
 
     <!-- Navigation -->
@@ -116,6 +113,17 @@
     <string name="home_startup_preparing">Preparing</string>
     <string name="home_startup_establishing_vpn">Creating VPN</string>
     <string name="home_startup_starting_core">Starting core</string>
+    <string name="home_startup_parsing_config">Parsing configuration</string>
+    <string name="home_startup_downloading_geo">Downloading %1$s</string>
+    <string name="home_startup_loading_geo">Loading %1$s</string>
+    <string name="home_startup_loading_geo_count">Loading %1$s (%2$d)</string>
+    <string name="home_startup_applying_rules">Applying routing rules</string>
+    <string name="home_startup_starting_dns">Starting DNS</string>
+    <string name="home_startup_starting_listeners">Starting listeners</string>
+    <string name="home_startup_proxy_provider">Proxy provider %1$d/%2$d: %3$s</string>
+    <string name="home_startup_rule_provider">Rule provider %1$d/%2$d: %3$s</string>
+    <string name="home_startup_proxy_provider_count">Proxy providers %1$d/%2$d</string>
+    <string name="home_startup_rule_provider_count">Rule providers %1$d/%2$d</string>
 
     <!-- Home - Action Buttons -->
     <string name="home_restart">Restart</string>
@@ -136,10 +144,6 @@
 
     <!-- Home - Latency -->
     <string name="home_latency">Latency</string>
-    <string name="home_latency_untested">Untested</string>
-    <string name="home_latency_normal">Normal</string>
-    <string name="home_latency_partial">Partial</string>
-    <string name="home_latency_abnormal">Abnormal</string>
     <string name="home_latency_not_via_rules">Not via rules</string>
 
     <!-- Home - Overview -->

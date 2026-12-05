@@ -7,6 +7,7 @@ import "C"
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 	"github.com/metacubex/bbolt"
 	proxyProvider "github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/component/resolver"
@@ -36,13 +38,14 @@ import (
 	"github.com/metacubex/mihomo/config"
 	Const "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
+	"github.com/metacubex/mihomo/log"
 	ruleProvider "github.com/metacubex/mihomo/rules/provider"
 	"mishka_core/embedctx"
 )
 
 const fetchTimeout = 60 * time.Second
 
-// provider 并发拉取上限，避免十几个源同时打爆远端或本地 mixed-port
+// provider 并发拉取上限，避免同时打开过多下载连接。
 const prefetchConcurrency = 5
 
 // JSON-序列化后跨 JNI 边界回 Kotlin，字段必须与 [data.bridge.CoreFetchProgress] 对齐。
@@ -79,14 +82,18 @@ func mishkaFetchAndValid(
 	cWorkDir *C.char,
 	cURL *C.char,
 	force C.int,
-	cHttpProxy *C.char,
+	cProfileEgress *C.char,
 	cUserAgent *C.char,
 	token C.int,
 ) *C.char {
 	return guardString(func() string {
 		workDir := C.GoString(cWorkDir)
 		rawURL := C.GoString(cURL)
-		httpProxy := C.GoString(cHttpProxy)
+		var profileEgress *string
+		if cProfileEgress != nil {
+			endpoint := C.GoString(cProfileEgress)
+			profileEgress = &endpoint
+		}
 		userAgent := C.GoString(cUserAgent)
 
 		key := int32(token)
@@ -102,7 +109,7 @@ func mishkaFetchAndValid(
 		}()
 		defer progressStore.Delete(int32(token))
 
-		result, err := runFetchAndValid(ctx, int32(token), workDir, rawURL, force != 0, httpProxy, userAgent)
+		result, err := runFetchAndValid(ctx, int32(token), workDir, rawURL, force != 0, profileEgress, userAgent)
 		if err != nil {
 			return "error: " + err.Error()
 		}
@@ -116,7 +123,7 @@ func runFetchAndValid(
 	token int32,
 	workDir, rawURL string,
 	force bool,
-	httpProxy string,
+	profileEgress *string,
 	userAgent string,
 ) (*FetchResult, error) {
 	if err := ctx.Err(); err != nil {
@@ -126,6 +133,12 @@ func runFetchAndValid(
 		return nil, err
 	}
 	ctx, finish := context.WithCancel(ctx)
+	if profileEgress != nil {
+		endpoint := *profileEgress
+		ctx = embedctx.WithHTTPDialer(ctx, func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return dialProfileEgress(ctx, endpoint, addr)
+		})
+	}
 	embedctx.Set(ctx)
 	previousHome, previousConfig := Const.Path.HomeDir(), Const.Path.Config()
 	resetProfileCache()
@@ -135,10 +148,14 @@ func runFetchAndValid(
 	defer func() {
 		finish()
 		embedctx.Drain()
+		ca.ResetCertificate()
 		resetProfileCache()
 		Const.SetHomeDir(previousHome)
 		Const.SetConfig(previousConfig)
 	}()
+	if err := prepareProfileTrust(workDir, profileEgress != nil && *profileEgress != ""); err != nil {
+		return nil, err
+	}
 	// 空 UA 退回 mishkaCoreInit 设置的全局默认 —— 用户没显式覆写时仍走 ClashMetaForAndroid
 	effectiveUA := strings.TrimSpace(userAgent)
 	if effectiveUA == "" {
@@ -161,7 +178,7 @@ func runFetchAndValid(
 			Progress:    -1,
 			MaxProgress: -1,
 		})
-		if err := fetchURL(ctx, u, configPath, result, effectiveUA, httpProxy); err != nil {
+		if err := fetchURL(ctx, u, configPath, result, effectiveUA); err != nil {
 			return nil, err
 		}
 	}
@@ -191,7 +208,7 @@ func runFetchAndValid(
 	})
 	_, err = config.ParseRawConfigWithValidation(rawCfg, func(cfg *config.Config) error {
 		defer destroyProviders(cfg)
-		return prefetchProviders(ctx, token, cfg, effectiveUA, result, httpProxy, force)
+		return prefetchProviders(ctx, token, cfg, effectiveUA, result, force)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)
@@ -206,30 +223,24 @@ func setProgress(token int32, p FetchProgress) {
 	}
 }
 
-// mihomo 的 clashHttp 给 Transport 不设 Proxy，其 dialer 也不读 HTTP(S)_PROXY，
-// 只设环境变量等于没设——订阅下载会永远直连，需要代理的地址必然失败。
-func newFetchClient(proxyURL string) (*http.Client, error) {
+func newFetchClient(ctx context.Context) *http.Client {
 	transport := &http.Transport{
 		DisableKeepAlives:     runtime.GOOS == "android",
 		MaxIdleConns:          100,
+		TLSClientConfig:       &tls.Config{RootCAs: ca.GetCertPool()},
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
-	if runtime.GOOS == "android" {
+	if dial := embedctx.HTTPDialer(ctx); dial != nil {
+		transport.DialContext = dial
+	} else if runtime.GOOS == "android" {
 		systemDNS := dialer.WithResolver(resolver.SystemResolver)
 		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, address, systemDNS)
 		}
 	}
-	if proxyURL != "" {
-		p, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, fmt.Errorf("parse proxy url: %w", err)
-		}
-		transport.Proxy = http.ProxyURL(p)
-	}
-	return &http.Client{Transport: transport}, nil
+	return &http.Client{Transport: transport}
 }
 
 func newFetchRequest(ctx context.Context, u *url.URL, header http.Header) (*http.Request, error) {
@@ -249,7 +260,7 @@ func newFetchRequest(ctx context.Context, u *url.URL, header http.Header) (*http
 	return req, nil
 }
 
-func fetchURL(ctx context.Context, u *url.URL, dest string, result *FetchResult, userAgent, proxyURL string) error {
+func fetchURL(ctx context.Context, u *url.URL, dest string, result *FetchResult, userAgent string) error {
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return fmt.Errorf("unsupported scheme %s", u.Scheme)
@@ -258,10 +269,8 @@ func fetchURL(ctx context.Context, u *url.URL, dest string, result *FetchResult,
 	subCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 
-	client, err := newFetchClient(proxyURL)
-	if err != nil {
-		return err
-	}
+	client := newFetchClient(ctx)
+	defer client.CloseIdleConnections()
 	req, err := newFetchRequest(subCtx, u, http.Header{"User-Agent": []string{userAgent}})
 	if err != nil {
 		return err
@@ -445,7 +454,7 @@ func profileProviders(cfg *config.Config) ([]*profileProvider, error) {
 	return providers, nil
 }
 
-func prefetchProviders(ctx context.Context, token int32, cfg *config.Config, userAgent string, result *FetchResult, proxyURL string, refresh bool) error {
+func prefetchProviders(ctx context.Context, token int32, cfg *config.Config, userAgent string, result *FetchResult, refresh bool) error {
 	providers, err := profileProviders(cfg)
 	if err != nil {
 		return err
@@ -480,7 +489,7 @@ func prefetchProviders(ctx context.Context, token int32, cfg *config.Config, use
 			}
 		}
 	}()
-	downloadProviders(ctx, token, downloads, userAgent, proxyURL)
+	downloadProviders(ctx, token, downloads, userAgent)
 	rawUserinfos := make(map[string]string)
 	for _, p := range downloads {
 		if err := ctx.Err(); err != nil {
@@ -513,7 +522,7 @@ func prefetchProviders(ctx context.Context, token int32, cfg *config.Config, use
 	return nil
 }
 
-func downloadProviders(ctx context.Context, token int32, downloads []*profileProvider, userAgent, proxyURL string) {
+func downloadProviders(ctx context.Context, token int32, downloads []*profileProvider, userAgent string) {
 	if len(downloads) == 0 {
 		return
 	}
@@ -529,7 +538,7 @@ func downloadProviders(ctx context.Context, token int32, downloads []*profilePro
 		sem <- struct{}{}
 		workers.Go(func() {
 			defer func() { <-sem }()
-			p.tmp, p.userinfo, p.downloadErr = fetchProvider(ctx, p.vehicle.(*resource.HTTPVehicle), userAgent, proxyURL)
+			p.tmp, p.userinfo, p.downloadErr = fetchProvider(ctx, p.vehicle.(*resource.HTTPVehicle), userAgent)
 			setProgress(token, FetchProgress{
 				Action: "FetchProviders", Args: []string{p.name}, Progress: int(done.Add(1)), MaxProgress: len(downloads),
 			})
@@ -560,13 +569,23 @@ func (p *profileProvider) validateFallback() error {
 		return nil
 	}
 	err := p.validateFile(p.vehicle.Path())
-	if err == nil || p.bundle == nil {
-		return err
+	if err == nil {
+		return nil
 	}
-	if bundleErr := p.validateBundle(); bundleErr != nil {
+	// 远程规则集预下载失败且没有缓存时，留给内核启动时加载；仍校验收到的候选内容。
+	var failure *remoteDownloadError
+	deferMissing := !p.proxy && p.vehicle.Type() == P.HTTP && errors.As(p.downloadErr, &failure) && errors.Is(err, os.ErrNotExist)
+	if p.bundle != nil {
+		bundleErr := p.validateBundle()
+		if bundleErr == nil || deferMissing && errors.Is(bundleErr, os.ErrNotExist) {
+			return nil
+		}
 		return errors.Join(err, bundleErr)
 	}
-	return nil
+	if deferMissing {
+		return nil
+	}
+	return err
 }
 
 func aggregateProviderInfo(result *FetchResult, rawUserinfos map[string]string) {
@@ -614,6 +633,46 @@ func saveSubscriptionInfoToCache(rawUserinfos map[string]string) error {
 	})
 }
 
+// 只有 HTTP 请求或响应读取失败才允许延迟加载；本地 I/O 与内容限制仍是校验错误。
+type remoteDownloadError struct{ err error }
+
+func (e *remoteDownloadError) Error() string { return e.err.Error() }
+func (e *remoteDownloadError) Unwrap() error { return e.err }
+
+type remoteBody struct{ io.Reader }
+
+func (r remoteBody) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		err = &remoteDownloadError{err}
+	}
+	return n, err
+}
+
+func prepareProfileTrust(dir string, viaVPN bool) error {
+	ca.ResetCertificate()
+	if !viaVPN {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".mishka", "trust.json"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var certs []string
+	if err := json.Unmarshal(data, &certs); err != nil {
+		return err
+	}
+	for _, cert := range certs {
+		if err := ca.AddCertificate(cert); err != nil {
+			log.Warnln("Apply profile trust certificate: %v", err)
+		}
+	}
+	return nil
+}
+
 // 候选文件必须与目标同目录；校验和完整写入都成功后，调用方才能原子换入。
 func stageDownload(dest string, src io.Reader, sizeLimit int64) (tmp string, err error) {
 	f, err := os.CreateTemp(filepath.Dir(dest), ".download-*")
@@ -645,7 +704,7 @@ func stageDownload(dest string, src io.Reader, sizeLimit int64) (tmp string, err
 	return f.Name(), f.Sync()
 }
 
-func fetchProvider(ctx context.Context, v *resource.HTTPVehicle, userAgent, proxyURL string) (tmp, userinfo string, err error) {
+func fetchProvider(ctx context.Context, v *resource.HTTPVehicle, userAgent string) (tmp, userinfo string, err error) {
 	subCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	u, err := url.Parse(v.Url())
@@ -653,10 +712,7 @@ func fetchProvider(ctx context.Context, v *resource.HTTPVehicle, userAgent, prox
 		return "", "", err
 	}
 	customHeader, limit := v.DownloadOptions()
-	client, err := newFetchClient(proxyURL)
-	if err != nil {
-		return "", "", err
-	}
+	client := newFetchClient(ctx)
 	defer client.CloseIdleConnections()
 	req, err := newFetchRequest(subCtx, u, http.Header(customHeader))
 	if err != nil {
@@ -667,16 +723,20 @@ func fetchProvider(ctx context.Context, v *resource.HTTPVehicle, userAgent, prox
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", err
+		var egressErr *profileEgressError
+		if errors.As(err, &egressErr) {
+			return "", "", err
+		}
+		return "", "", &remoteDownloadError{err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("status %d", resp.StatusCode)
+		return "", "", &remoteDownloadError{fmt.Errorf("status %d", resp.StatusCode)}
 	}
 	if err := os.MkdirAll(filepath.Dir(v.Path()), 0700); err != nil {
 		return "", "", err
 	}
-	tmp, err = stageDownload(v.Path(), resp.Body, limit)
+	tmp, err = stageDownload(v.Path(), remoteBody{resp.Body}, limit)
 	return tmp, resp.Header.Get("subscription-userinfo"), err
 }
 
