@@ -91,6 +91,7 @@ import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.mishka.R
+import top.yukonga.mishka.domain.model.DelayResult
 import top.yukonga.mishka.ui.component.AdaptiveTopAppBar
 import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.CardSegment
@@ -175,7 +176,7 @@ fun ProxyScreen(
         sortOption = sortOption,
         singleColumn = singleColumn,
         showGroupIcons = showGroupIcons,
-        onTestNodeDelay = { nodeName -> viewModel?.testNodeDelay(nodeName) },
+        onTestNodeDelay = { groupName, nodeName -> viewModel?.testNodeDelay(groupName, nodeName) },
         onSelectProxy = { groupName, proxyName -> viewModel?.selectProxy(groupName, proxyName) },
         onTestGroupDelay = { groupName -> viewModel?.testGroupDelay(groupName) },
         onUnfixProxy = { groupName -> viewModel?.unfixProxy(groupName) },
@@ -193,7 +194,7 @@ private fun ProxyScreenContent(
     sortOption: Int = 0,
     singleColumn: Boolean = false,
     showGroupIcons: Boolean = true,
-    onTestNodeDelay: (String) -> Unit = {},
+    onTestNodeDelay: (String, String) -> Unit = { _, _ -> },
     onSelectProxy: (String, String) -> Unit = { _, _ -> },
     onTestGroupDelay: (String) -> Unit = {},
     onUnfixProxy: (String) -> Unit = {},
@@ -488,7 +489,7 @@ private fun ProxyScreenContent(
                                             val nowDelay = group.delays[group.now]
                                             if (nowDelay != null) {
                                                 val delayText =
-                                                    if (nowDelay < 0) stringResource(R.string.proxy_timeout) else "${nowDelay}ms"
+                                                    if (nowDelay < 0) stringResource(delayFailureRes(nowDelay)) else "${nowDelay}ms"
                                                 Text(
                                                     text = delayText,
                                                     fontSize = 12.sp,
@@ -634,7 +635,7 @@ private fun ProxyScreenContent(
                                                 }
                                                 if (nowDelay != null) {
                                                     val delayText =
-                                                        if (nowDelay < 0) stringResource(R.string.proxy_timeout) else "${nowDelay}ms"
+                                                        if (nowDelay < 0) stringResource(delayFailureRes(nowDelay)) else "${nowDelay}ms"
                                                     val delayColor = StatusColors.delay(nowDelay)
                                                     Text(
                                                         text = delayText,
@@ -695,7 +696,7 @@ private fun ProxyScreenContent(
                                             isTesting = proxyName in uiState.testingNodes,
                                             modifier = Modifier.fillMaxWidth(),
                                             defaultContainerColor = MiuixTheme.colorScheme.surfaceContainer,
-                                            onTestDelay = onTestNodeDelayStable,
+                                            onTestDelay = { onTestNodeDelayStable(selectedGroup.name, it) },
                                             onClick = onSelectThisGroup,
                                         )
                                     }
@@ -1055,8 +1056,7 @@ private fun ProxyGroupHeader(
 
         val nowDelay = group.delays[group.now]
         if (nowDelay != null) {
-            val timeoutText = stringResource(R.string.proxy_timeout)
-            val delayText = if (nowDelay < 0) timeoutText else "${nowDelay}ms"
+            val delayText = if (nowDelay < 0) stringResource(delayFailureRes(nowDelay)) else "${nowDelay}ms"
             Text(
                 text = delayText,
                 fontSize = 12.sp,
@@ -1194,7 +1194,7 @@ private fun ProxyNodeRow(
     rowIndex: Int,
     rowCount: Int,
     testingNodes: ImmutableSet<String> = persistentSetOf(),
-    onTestNodeDelay: (String) -> Unit = {},
+    onTestNodeDelay: (String, String) -> Unit = { _, _ -> },
     onSelect: (String) -> Unit,
 ) {
     Layout(
@@ -1212,7 +1212,7 @@ private fun ProxyNodeRow(
                     isFixed = proxyName == group.fixed,
                     isSelectable = group.isSelectable,
                     isTesting = proxyName in testingNodes,
-                    onTestDelay = onTestNodeDelay,
+                    onTestDelay = { onTestNodeDelay(group.name, it) },
                     onClick = onSelect,
                 )
             }
@@ -1260,6 +1260,9 @@ private fun ProxyNodeRow(
     }
 }
 
+private fun delayFailureRes(delay: Int): Int =
+    if (delay == DelayResult.TIMEOUT) R.string.proxy_timeout else R.string.proxy_delay_failed
+
 @Composable
 private fun ProxyNodeCard(
     name: String,
@@ -1274,10 +1277,9 @@ private fun ProxyNodeCard(
     onTestDelay: (String) -> Unit = {},
     onClick: (String) -> Unit,
 ) {
-    val timeoutStr = stringResource(R.string.proxy_timeout)
     val delayText = when {
         delay == null -> null
-        delay < 0 -> timeoutStr
+        delay < 0 -> stringResource(delayFailureRes(delay))
         else -> "$delay"
     }
     val delayColor = StatusColors.delay(delay)

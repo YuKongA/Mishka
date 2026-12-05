@@ -10,6 +10,8 @@ Mishka 以 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroi
 - 首页启动和重启按钮显示内核当前阶段，包括解析配置、GEO 下载与加载、规则应用、DNS、监听器以及代理集和规则集初始化。代理集和规则集按完成数显示，有名称时对应仍在初始化的项。不依赖日志级别；启动结束或取消后清除进度。
 - 订阅配置经解密、全局覆写和 Android 平台约束后交给 mihomo。共用配置编译逻辑可对照 [CMFA 的配置加载](https://github.com/MetaCubeX/ClashMetaForAndroid/blob/main/core/src/main/golang/native/config/load.go)。Mishka 的宿主适配放在构建 overlay，子模块固定到官方源码。
 - 本地 HTTP、SOCKS 和 mixed-port 沿用合并后的配置。
+- 代理组手动测速使用组内 provider 的健康检查，可等待正在运行的自动检查，并沿用各 provider 的测速配置。代理页读内核的测速历史，测速期间保留组的固定选择。
+- 首页站点延迟通过 mixed-port 按规则测量至响应头。同一轮复用端口配置，首轮自动测试只重试一次超时的站点。关闭 mixed-port 时使用 GLOBAL 组拨测，并标明未经规则。
 
 ## 订阅与 Geo 数据
 

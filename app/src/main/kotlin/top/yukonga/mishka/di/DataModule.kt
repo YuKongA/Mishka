@@ -40,7 +40,7 @@ val dataModule = module {
     single { OverrideJsonStore(get(), get()) }
     single { ProfileWorkerClient(androidContext()) }
     single { SubscriptionProxyResolver(get(), get()) }
-    single { RuleLatencyTester(get()) }
+    single { RuleLatencyTester() }
     single { MihomoConnectionManager(get()) }
 
     single { SubscriptionRepositoryImpl(get(), get(), get(), get(), get(), get(), get()) }

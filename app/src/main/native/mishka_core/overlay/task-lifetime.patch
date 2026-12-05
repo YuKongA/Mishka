@@ -26,7 +26,20 @@
  	for {
  		select {
  		case <-ticker.C:
-@@ -190,6 +193,7 @@
+@@ -88,5 +90,7 @@
+-	if _, ok := hc.extra[url]; ok {
+-		// provider default health check does not set filter
+-		if url != hc.url && len(filter) != 0 {
+-			splitAndAddFiltersToExtra(filter, hc.extra[url])
+-		}
++	if option, ok := hc.extra[url]; ok {
++		// 空过滤器表示全量节点，与其他组的过滤器合并后仍是全量。
++		if strings.TrimSpace(filter) == "" {
++			option.filters = nil
++		} else if len(option.filters) != 0 {
++			splitAndAddFiltersToExtra(filter, option)
++		}
+@@ -190,6 +195,7 @@
  
  func (hc *HealthCheck) close() {
  	hc.ctxCancel()
@@ -34,7 +47,7 @@
  }
  
  func NewHealthCheck(proxies []C.Proxy, url string, timeout uint, interval uint, lazy bool, expectedStatus utils.IntRanges[uint16]) *HealthCheck {
-@@ -200,7 +204,7 @@
+@@ -200,7 +206,7 @@
  	if timeout == 0 {
  		timeout = 5000
  	}

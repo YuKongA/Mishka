@@ -182,6 +182,7 @@
     <string name="proxy_single_column">В один столбец</string>
     <string name="proxy_show_group_icons">Показывать значки</string>
     <string name="proxy_timeout">Тайм-аут</string>
+    <string name="proxy_delay_failed">Ошибка проверки</string>
     <string name="proxy_sort_title">Сортировка</string>
     <string name="proxy_sort_default">По умолчанию</string>
     <string name="proxy_sort_name">По имени</string>

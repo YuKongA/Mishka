@@ -1,0 +1,225 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	mihomoHTTPTest "github.com/metacubex/http/httptest"
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/route"
+	"mishka_core/embedctx"
+)
+
+func TestGroupHealthCheckSharesStartupProbeAndPreservesSelection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var requests atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusNoContent)
+		case <-r.Context().Done():
+		}
+	}))
+	defer origin.Close()
+	embedctx.Set(ctx)
+	cfg := parseRuntimeConfig(t, []byte(fmt.Sprintf(`unified-delay: false
+proxy-groups:
+  - {name: Auto, type: url-test, proxies: [DIRECT], url: %q, expected-status: 204, interval: 60}
+rules: ['MATCH,DIRECT']
+`, origin.URL)), "")
+	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+	defer s.stop()
+	if err := s.applyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Proxies["Auto"].Adapter().(outboundgroup.SelectAble).ForceSet("DIRECT")
+
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("startup health check did not reach the configured URL")
+	}
+
+	route.SetEmbedMode(true)
+	handler := route.EmbeddedHandler("test", route.Cors{})
+	probe := mihomoHTTPTest.NewRequestWithContext(ctx, "GET", "/group/Auto/healthcheck", nil)
+	probe.Header.Set("Authorization", "Bearer test")
+	response := mihomoHTTPTest.NewRecorder()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		handler.ServeHTTP(response, probe)
+	}()
+	defer func() { cancel(); <-finished }()
+	close(release)
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("group health check did not return")
+	}
+	if response.Code != http.StatusNoContent || requests.Load() != 1 {
+		t.Fatalf("group check returned HTTP %d after %d upstream probes", response.Code, requests.Load())
+	}
+	if got := cfg.Proxies["DIRECT"].LastDelayForTestUrl(origin.URL); got == 0 || got == 0xffff {
+		t.Fatalf("configured URL did not record a valid delay: %d", got)
+	}
+	data, err := cfg.Proxies["Auto"].MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var group struct{ Fixed string }
+	if err := json.Unmarshal(data, &group); err != nil || group.Fixed != "DIRECT" {
+		t.Fatalf("group pin after health check = %q, error = %v", group.Fixed, err)
+	}
+}
+
+func TestGroupHealthCheckProbesProviderWithoutHealthURL(t *testing.T) {
+	var requests atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer origin.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	embedctx.Set(ctx)
+	cfg := parseRuntimeConfig(t, []byte(fmt.Sprintf(`unified-delay: false
+proxy-providers:
+  unconfigured:
+    type: inline
+    payload: [{name: unconfigured-node, type: direct}]
+  configured:
+    type: inline
+    health-check: {enable: false, url: %q}
+    payload: [{name: configured-node, type: direct}]
+proxy-groups:
+  - {name: Probe, type: select, use: [unconfigured, configured]}
+  - {name: Filtered, type: select, use: [unconfigured], url: %q, filter: '^other-node$'}
+rules: ['MATCH,DIRECT']
+`, origin.URL, origin.URL)), "")
+	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+	defer s.stop()
+	if err := s.applyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 0 {
+		t.Fatal("manual health check unexpectedly ran during startup")
+	}
+	route.SetEmbedMode(true)
+	handler := route.EmbeddedHandler("test", route.Cors{})
+	probe := mihomoHTTPTest.NewRequestWithContext(ctx, "GET", "/group/Probe/healthcheck", nil)
+	probe.Header.Set("Authorization", "Bearer test")
+	response := mihomoHTTPTest.NewRecorder()
+	handler.ServeHTTP(response, probe)
+	if response.Code != http.StatusNoContent || requests.Load() != 2 {
+		t.Fatalf("group check returned HTTP %d after %d upstream probes; want two probes", response.Code, requests.Load())
+	}
+	node := cfg.Providers["unconfigured"].Proxies()[0]
+	if delay := node.LastDelayForTestUrl(origin.URL); delay == 0 || delay == 0xffff {
+		t.Fatalf("provider did not record latency for the group's inherited URL: %d", delay)
+	}
+}
+
+func TestGroupHealthCheckUsesDefaultWhenNoURLConfigured(t *testing.T) {
+	target := make(chan string, 1)
+	outbound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
+			select {
+			case target <- r.Host:
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer outbound.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	embedctx.Set(ctx)
+	cfg := parseRuntimeConfig(t, []byte(fmt.Sprintf(`proxy-providers:
+  nodes:
+    type: inline
+    payload: [{name: node, type: http, server: 127.0.0.1, port: %d}]
+proxy-groups:
+  - {name: Probe, type: select, use: [nodes]}
+rules: ['MATCH,DIRECT']
+`, outbound.Listener.Addr().(*net.TCPAddr).Port)), "")
+	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+	defer s.stop()
+	if err := s.applyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	route.SetEmbedMode(true)
+	handler := route.EmbeddedHandler("test", route.Cors{})
+	probe := mihomoHTTPTest.NewRequestWithContext(ctx, "GET", "/group/Probe/healthcheck", nil)
+	probe.Header.Set("Authorization", "Bearer test")
+	response := mihomoHTTPTest.NewRecorder()
+	handler.ServeHTTP(response, probe)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("group check returned HTTP %d", response.Code)
+	}
+	select {
+	case got := <-target:
+		if got != "www.gstatic.com:443" {
+			t.Fatalf("default probe destination = %q", got)
+		}
+	default:
+		t.Fatal("group check did not dial the default URL")
+	}
+}
+
+func TestProxyDelayReportsUnexpectedStatusAndDeadlineSeparately(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer origin.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	embedctx.Set(ctx)
+	cfg := parseRuntimeConfig(t, []byte("unified-delay: false\nrules: ['MATCH,DIRECT']\n"), "")
+	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+	defer s.stop()
+	if err := s.applyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Providers["default"].HealthCheckURL(); got != C.DefaultTestURL {
+		t.Fatalf("implicit GLOBAL probe URL = %q, want %q", got, C.DefaultTestURL)
+	}
+	route.SetEmbedMode(true)
+	handler := route.EmbeddedHandler("test", route.Cors{})
+	for _, tc := range []struct {
+		path, expected, timeout string
+		status                  int
+	}{
+		{"/ok", "200", "1000", http.StatusOK},
+		{"/ok", "204", "1000", http.StatusServiceUnavailable},
+		{"/slow", "204", "50", http.StatusGatewayTimeout},
+	} {
+		query := url.Values{"url": {origin.URL + tc.path}, "expected": {tc.expected}, "timeout": {tc.timeout}}
+		request := mihomoHTTPTest.NewRequestWithContext(ctx, "GET", "/proxies/DIRECT/delay?"+query.Encode(), nil)
+		request.Header.Set("Authorization", "Bearer test")
+		response := mihomoHTTPTest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != tc.status {
+			t.Errorf("%s expected=%s: HTTP %d, want %d", tc.path, tc.expected, response.Code, tc.status)
+		}
+	}
+}

@@ -183,6 +183,7 @@
     <string name="proxy_single_column">Single Column</string>
     <string name="proxy_show_group_icons">Show Icons</string>
     <string name="proxy_timeout">Timeout</string>
+    <string name="proxy_delay_failed">Test failed</string>
     <string name="proxy_sort_title">Sort</string>
     <string name="proxy_sort_default">Default</string>
     <string name="proxy_sort_name">Name</string>

@@ -181,6 +181,7 @@
     <string name="proxy_single_column">单列显示</string>
     <string name="proxy_show_group_icons">显示图标</string>
     <string name="proxy_timeout">超时</string>
+    <string name="proxy_delay_failed">测速失败</string>
     <string name="proxy_sort_title">排序</string>
     <string name="proxy_sort_default">默认</string>
     <string name="proxy_sort_name">名称</string>

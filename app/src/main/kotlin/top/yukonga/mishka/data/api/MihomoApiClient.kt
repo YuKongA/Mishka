@@ -3,6 +3,7 @@ package top.yukonga.mishka.data.api
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.timeout
@@ -95,37 +96,19 @@ class MihomoApiClient(
         ensureSuccess(response, "proxy group '$group'")
     }
 
-    suspend fun getGroupDelay(
-        name: String,
-        testUrl: String = "http://www.gstatic.com/generate_204",
-        timeout: Int = 5000,
-    ): Map<String, Int> {
-        val response: HttpResponse = client.get("$baseUrl/group/${pathSegment(name)}/delay") {
-            url {
-                parameters.append("url", testUrl)
-                parameters.append("timeout", timeout.toString())
-            }
+    suspend fun healthCheckGroup(name: String) {
+        val response = client.get("$baseUrl/group/${pathSegment(name)}/healthcheck") {
             timeout {
-                requestTimeoutMillis = maxOf(30_000L, timeout * 2L + 10_000L)
+                // provider 分批拨测，每个节点由内核单独计时。
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
             }
         }
-        return if (response.status == HttpStatusCode.OK) {
-            response.body()
-        } else if (response.status == HttpStatusCode.GatewayTimeout || response.status == HttpStatusCode.ServiceUnavailable) {
-            emptyMap()
-        } else {
-            ensureSuccess(response, "group delay '$name'")
-            emptyMap()
-        }
+        ensureSuccess(response, "group health check '$name'")
     }
 
-    suspend fun getProxyDelay(name: String, testUrl: String = "http://www.gstatic.com/generate_204", timeout: Int = 5000): DelayResult =
-        client.get("$baseUrl/proxies/${pathSegment(name)}/delay") {
-            url {
-                parameters.append("url", testUrl)
-                parameters.append("timeout", timeout.toString())
-            }
-        }.body()
+    suspend fun getProxyDelay(name: String, testUrl: String, timeout: Int, expectedStatus: String): DelayResult =
+        getDelay("proxies/${pathSegment(name)}/delay", testUrl, timeout, expectedStatus)
 
     /**
      * 测试 proxy-provider 内单节点延迟。provider 节点不在 /proxies 命名空间，
@@ -134,15 +117,29 @@ class MihomoApiClient(
     suspend fun getProviderProxyDelay(
         provider: String,
         name: String,
-        testUrl: String = "http://www.gstatic.com/generate_204",
-        timeout: Int = 5000,
+        testUrl: String,
+        timeout: Int,
+        expectedStatus: String,
     ): DelayResult =
-        client.get("$baseUrl/providers/proxies/${pathSegment(provider)}/${pathSegment(name)}/healthcheck") {
+        getDelay("providers/proxies/${pathSegment(provider)}/${pathSegment(name)}/healthcheck", testUrl, timeout, expectedStatus)
+
+    private suspend fun getDelay(path: String, testUrl: String, timeout: Int, expectedStatus: String): DelayResult {
+        val response = client.get("$baseUrl/$path") {
             url {
                 parameters.append("url", testUrl)
                 parameters.append("timeout", timeout.toString())
+                if (expectedStatus.isNotEmpty()) parameters.append("expected", expectedStatus)
             }
-        }.body()
+        }
+        return when (response.status) {
+            HttpStatusCode.GatewayTimeout -> DelayResult(DelayResult.TIMEOUT)
+            HttpStatusCode.ServiceUnavailable -> DelayResult(DelayResult.FAILED)
+            else -> {
+                ensureSuccess(response, "proxy delay")
+                response.body()
+            }
+        }
+    }
 
     suspend fun getRules(): RulesResponse =
         client.get("$baseUrl/rules").body()

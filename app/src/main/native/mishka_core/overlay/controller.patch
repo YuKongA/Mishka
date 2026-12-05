@@ -30,6 +30,58 @@
  	defer cancel()
  
  	delay, err := proxy.URLTest(ctx, url, expectedStatus)
+--- a/hub/route/groups.go
++++ b/hub/route/groups.go
+@@ -5,0 +6 @@
++	"sync"
+@@ -26,0 +28,3 @@
++		if embedMode {
++			r.Get("/healthcheck", healthCheckGroup)
++		}
+@@ -94,0 +99,18 @@
++
++func healthCheckGroup(w http.ResponseWriter, r *http.Request) {
++	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
++	group, ok := proxy.Adapter().(outboundgroup.ProxyGroup)
++	if !ok {
++		render.Status(r, http.StatusNotFound)
++		render.JSON(w, r, ErrNotFound)
++		return
++	}
++
++	// 手动与自动检查共享 provider 的并发上限、每节点超时和结果历史。
++	var checks sync.WaitGroup
++	for _, provider := range group.Providers() {
++		checks.Go(provider.HealthCheck)
++	}
++	checks.Wait()
++	render.NoContent(w, r)
++}
+--- a/adapter/outboundgroup/parser.go
++++ b/adapter/outboundgroup/parser.go
+@@ -148,0 +149,6 @@
++			// 补齐手动检查的地址，保留 provider 原有的定时检查设置。
++			for _, pd := range PDs {
++				if pd.HealthCheckURL() == "" {
++					pd.RegisterHealthCheckTask(groupOption.URL, expectedStatus, groupOption.Filter, 0)
++				}
++			}
+--- a/adapter/adapter.go
++++ b/adapter/adapter.go
+@@ -167,2 +166,0 @@
+-	var satisfied bool
+-
+@@ -189,5 +186,0 @@
+-		if !satisfied {
+-			record.Delay = 0
+-			alive = false
+-		}
+-
+@@ -276 +269,3 @@
+-	satisfied = resp != nil && (expectedStatus == nil || expectedStatus.Check(uint16(resp.StatusCode)))
++	if expectedStatus != nil && !expectedStatus.Check(uint16(resp.StatusCode)) {
++		return 0, fmt.Errorf("unexpected HTTP status: %d", resp.StatusCode)
++	}
 --- a/hub/route/server.go
 +++ b/hub/route/server.go
 @@ -388,7 +388,12 @@

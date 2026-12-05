@@ -39,27 +39,25 @@ class MihomoRepositoryImpl(
     override suspend fun getGroups(): Result<GroupsResponse> = runCatching { apiClient.getGroups() }
     override suspend fun selectProxy(group: String, name: String): Result<Unit> = runCatching { apiClient.selectProxy(group, name) }
     override suspend fun unfixProxy(group: String): Result<Unit> = runCatching { apiClient.unfixProxy(group) }
-    override suspend fun getGroupDelay(
-        name: String,
-        testUrl: String,
-        timeout: Int,
-    ): Result<Map<String, Int>> =
-        runCatching { apiClient.getGroupDelay(name, testUrl, timeout) }
+    override suspend fun healthCheckGroup(name: String): Result<Unit> =
+        runCatching { apiClient.healthCheckGroup(name) }
 
     override suspend fun getProxyDelay(
         name: String,
         testUrl: String,
         timeout: Int,
+        expectedStatus: String,
     ): Result<DelayResult> =
-        runCatching { apiClient.getProxyDelay(name, testUrl, timeout) }
+        runCatching { apiClient.getProxyDelay(name, testUrl, timeout, expectedStatus) }
 
     override suspend fun getProviderProxyDelay(
         provider: String,
         name: String,
         testUrl: String,
         timeout: Int,
+        expectedStatus: String,
     ): Result<DelayResult> =
-        runCatching { apiClient.getProviderProxyDelay(provider, name, testUrl, timeout) }
+        runCatching { apiClient.getProviderProxyDelay(provider, name, testUrl, timeout, expectedStatus) }
 
     override suspend fun getRules(): Result<RulesResponse> = runCatching { apiClient.getRules() }
     override fun connectionsFlow(): Flow<ConnectionsResponse> = webSocket.connectionsFlow()
