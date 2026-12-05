@@ -530,8 +530,10 @@ fun AppNavigation(
                                 }
                             }
                             entry<Route.SubscriptionAdd>(swipeDismiss = swipeDismiss) {
+                                var importError by rememberSaveable { mutableStateOf("") }
                                 SubscriptionAddScreen(
                                     viewModel = subscriptionViewModel,
+                                    importError = importError,
                                     onBack = { navigator.pop() },
                                     onPickFile = {
                                         filePicker?.pickYamlFile { result ->
@@ -539,6 +541,7 @@ fun AppNavigation(
                                                 subscriptionViewModel.addFromFile(
                                                     fileName = result.fileName,
                                                     content = result.content,
+                                                    onError = { importError = it },
                                                     onComplete = {
                                                         navigator.popUntil { key -> key is Route.Main }
                                                     },

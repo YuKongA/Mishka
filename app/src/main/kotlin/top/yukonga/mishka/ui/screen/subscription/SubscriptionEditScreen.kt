@@ -13,12 +13,14 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.yukonga.mishka.R
 import top.yukonga.mishka.domain.model.ProfileType
@@ -28,19 +30,15 @@ import top.yukonga.mishka.ui.component.blur.BlurredBar
 import top.yukonga.mishka.ui.component.blur.PageBackdropBox
 import top.yukonga.mishka.ui.component.blur.rememberBlurBackdrop
 import top.yukonga.mishka.ui.component.overScrollVertical
-import top.yukonga.mishka.ui.theme.StatusColors
 import top.yukonga.mishka.ui.util.horizontalCutoutPadding
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
@@ -76,6 +74,12 @@ fun SubscriptionEditScreen(
 
     val isFile = subscription.type == ProfileType.File
     val isIntervalValid = isFile || parseSubscriptionInterval(intervalMinutes) != null
+    var saveError by rememberSaveable(uuid) { mutableStateOf("") }
+    val error = if (isIntervalValid) saveError else stringResource(
+        R.string.subscription_auto_update_invalid,
+        MIN_SUBSCRIPTION_INTERVAL_MINUTES,
+        MAX_SUBSCRIPTION_INTERVAL_MINUTES,
+    )
     val hasChanges = name != subscription.name ||
             url != subscription.url ||
             userAgent.trim() != subscription.userAgent ||
@@ -158,36 +162,17 @@ fun SubscriptionEditScreen(
                                 .padding(horizontal = 12.dp)
                                 .padding(bottom = 6.dp),
                         )
-                        if (!isIntervalValid) {
-                            Text(
-                                text = stringResource(
-                                    R.string.subscription_auto_update_invalid,
-                                    MIN_SUBSCRIPTION_INTERVAL_MINUTES,
-                                    MAX_SUBSCRIPTION_INTERVAL_MINUTES,
-                                ),
-                                modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp),
-                                color = StatusColors.danger,
-                                fontSize = 14.sp,
-                            )
-                        }
                     }
                 }
 
-                if (uiState.error.isNotEmpty()) {
+                if (error.isNotEmpty()) {
                     item(key = "error") {
-                        Card(
+                        SubscriptionErrorCard(
+                            message = error,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .padding(bottom = 6.dp),
-                            insideMargin = PaddingValues(16.dp),
-                        ) {
-                            Text(
-                                text = uiState.error,
-                                fontSize = 14.sp,
-                                color = MiuixTheme.colorScheme.primary,
-                            )
-                        }
+                                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                        )
                     }
                 }
 
@@ -205,6 +190,7 @@ fun SubscriptionEditScreen(
                                 interval = intervalMs,
                                 userAgent = userAgent.trim(),
                                 ageSecretKey = ageSecretKey.trim(),
+                                onError = { saveError = it },
                                 onComplete = onSaved,
                             )
                         },

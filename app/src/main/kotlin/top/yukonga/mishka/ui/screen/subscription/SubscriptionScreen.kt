@@ -79,7 +79,7 @@ fun SubscriptionScreen(
         uiState = uiState,
         bottomPadding = bottomPadding,
         onUpdateAll = { viewModel.updateAllSubscriptions() },
-        onNavigateAdd = { viewModel.clearError(); onNavigateAdd() },
+        onNavigateAdd = onNavigateAdd,
         onSelect = { id ->
             if (viewModel.setActive(id)) {
                 onActiveChanged?.invoke()
