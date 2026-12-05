@@ -6,6 +6,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
@@ -21,10 +22,9 @@ import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Pin
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
 import top.yukonga.miuix.kmp.icon.symbol.Unpin
-import top.yukonga.miuix.kmp.icon.symbol.Wifi73Bars
+import top.yukonga.miuix.kmp.icon.symbol.Wlan
 import top.yukonga.miuix.kmp.symbol.toImageVector
 
 internal object AppSymbols {
@@ -44,10 +44,10 @@ internal object AppSymbols {
     val Pin by lazy { MiuixIcons.Symbol.Pin.toImageVector(defaultSize = 28.dp) }
     val Refresh by lazy { MiuixIcons.Symbol.Refresh.toImageVector(defaultSize = 28.dp) }
     val Search by lazy { MiuixIcons.Symbol.Search.toImageVector(defaultSize = 28.dp) }
-    val Settings by lazy { MiuixIcons.Symbol.Settings.toImageVector(defaultSize = 28.dp) }
+    val Settings by lazy { MiuixIcons.Symbol.AppSettings.toImageVector(defaultSize = 28.dp) }
     val Sort1 by lazy { MiuixIcons.Symbol.Sort1.toImageVector(defaultSize = 28.dp) }
     val Unpin by lazy { MiuixIcons.Symbol.Unpin.toImageVector(defaultSize = 28.dp) }
-    val Wifi73Bars by lazy { MiuixIcons.Symbol.Wifi73Bars.toImageVector(defaultSize = 28.dp) }
+    val Wifi73Bars by lazy { MiuixIcons.Symbol.Wlan.toImageVector(defaultSize = 28.dp) }
 }
 
 internal fun Modifier.mirrorInRtl(layoutDirection: LayoutDirection): Modifier =
