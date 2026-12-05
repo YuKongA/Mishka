@@ -149,7 +149,7 @@
 @@ -76 +103 @@
 -		return
 +		return err
-@@ -79,2 +106,6 @@
+@@ -79,2 +106,9 @@
 -
 -	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o644)
 +	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -157,11 +157,14 @@
 +	}
 +	// 校验后才替换目录项。即使旧库来自另一个修订的硬链接，也不会改动它的内容。
 +	target := C.Path.Resolve(name)
++	if name == C.GeositeName {
++		target = C.Path.GeoSite()
++	}
 +	f, err := os.CreateTemp(filepath.Dir(target), ".geo-*")
-@@ -84 +115 @@
+@@ -84 +118 @@
 -	defer f.Close()
 +	defer os.Remove(f.Name())
-@@ -86,2 +117,11 @@
+@@ -86,2 +120,11 @@
 -
 -	return err
 +	closeErr := f.Close()
@@ -175,7 +178,7 @@
 +		return err
 +	}
 +	return os.Rename(f.Name(), target)
-@@ -94,8 +133,0 @@
+@@ -94,8 +136,0 @@
 -	if _, err := os.Stat(C.Path.GeoSite()); os.IsNotExist(err) {
 -		log.Infoln("Can't find GeoSite.dat, start download")
 -		if err := downloadToPath(GeoSiteUrl(), C.Path.GeoSite()); err != nil {
@@ -184,7 +187,7 @@
 -		log.Infoln("Download GeoSite.dat finish")
 -		initGeoSite = false
 -	}
-@@ -103,8 +135,2 @@
+@@ -103,8 +138,2 @@
 -		if err := Verify(C.GeositeName); err != nil {
 -			log.Warnln("GeoSite.dat invalid, remove and download: %s", err)
 -			if err := os.Remove(C.Path.GeoSite()); err != nil {
@@ -195,9 +198,9 @@
 -			}
 +		if err := ensureGeoFile(C.GeositeName, GeoSiteUrl()); err != nil {
 +			return err
-@@ -120,0 +147 @@
+@@ -120,0 +150 @@
 +	mode, name, url := 2, C.MMDBName, MmdbUrl()
-@@ -122,7 +149,5 @@
+@@ -122,7 +152,5 @@
 -		if _, err := os.Stat(C.Path.GeoIP()); os.IsNotExist(err) {
 -			log.Infoln("Can't find GeoIP.dat, start download")
 -			if err := downloadToPath(GeoIpUrl(), C.Path.GeoIP()); err != nil {
@@ -210,7 +213,7 @@
 +	if initGeoIP != mode {
 +		if err := ensureGeoFile(name, url); err != nil {
 +			return err
-@@ -130,34 +155 @@
+@@ -130,34 +158 @@
 -
 -		if initGeoIP != 1 {
 -			if err := Verify(C.GeoipName); err != nil {
@@ -246,7 +249,7 @@
 -		}
 -		initGeoIP = 2
 +		initGeoIP = mode
-@@ -172,8 +163,0 @@
+@@ -172,8 +166,0 @@
 -	if _, err := os.Stat(C.Path.ASN()); os.IsNotExist(err) {
 -		log.Infoln("Can't find ASN.mmdb, start download")
 -		if err := downloadToPath(ASNUrl(), C.Path.ASN()); err != nil {
@@ -255,7 +258,7 @@
 -		log.Infoln("Download ASN.mmdb finish")
 -		initASN = false
 -	}
-@@ -181,8 +165,2 @@
+@@ -181,8 +168,2 @@
 -		if !mmdb.Verify(C.Path.ASN()) {
 -			log.Warnln("ASN invalid, remove and download")
 -			if err := os.Remove(C.Path.ASN()); err != nil {
@@ -266,7 +269,7 @@
 -			}
 +		if err := ensureGeoFile(C.ASNName, ASNUrl()); err != nil {
 +			return err
-@@ -205,0 +184,13 @@
+@@ -205,0 +187,13 @@
 +
 +// Retire releases process-wide state before the embedder changes HomeDir.
 +func Retire() {
@@ -278,7 +281,7 @@
 +	geoIpEnable.Store(false)
 +	asnEnable.Store(false)
 +	SetGeodataMode(false)
-+	C.GeositeName, C.GeoipName, C.MMDBName, C.ASNName = "GeoSite.dat", "GeoIP.dat", "geoip.metadb", "ASN.mmdb"
++	C.GeoipName, C.MMDBName, C.ASNName = "GeoIP.dat", "geoip.metadb", "ASN.mmdb"
 +}
 --- a/component/resource/fetcher.go
 +++ b/component/resource/fetcher.go
@@ -406,8 +409,8 @@
 -		oldHash = utils.MakeHash(buf)
 -	}
 -	data, hash, err := vehicle.Read(context.Background(), oldHash)
-+	vehicle := resource.NewHTTPVehicle(geodata.GeoSiteUrl(), C.Path.Resolve(C.GeositeName), "", nil, defaultHttpTimeout, 0)
-+	oldHash := existingGeoHash(C.Path.GeoSite())
++	vehicle := resource.NewHTTPVehicle(geodata.GeoSiteUrl(), C.Path.GeoSite(), "", nil, defaultHttpTimeout, 0)
++	oldHash := existingGeoHash(vehicle.Path())
 +	data, hash, err := vehicle.Read(embedctx.Current(), oldHash)
 @@ -198 +200 @@
 -	if updatingGeo.Load() {

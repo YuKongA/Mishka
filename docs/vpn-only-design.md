@@ -17,7 +17,7 @@ Mishka 以 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroi
 - 会话使用独立的订阅版本目录，支持在下一次启动时启用更新后的配置。导入失败或取消保留原订阅。
 - 声明 `proxy` 的 HTTP provider 由 VPN 内核在出站就绪后加载。显式 provider 路径绑定到 URL 指纹，来源改变后重新获取内容。
 - 删除订阅先提交 Room 事务，再清理文件。启动清理会回收剩余的孤儿目录。
-- 导入与 VPN 启动按需在 IO 线程准备 APK 内置 Geo 数据，用临时文件原子发布。校验下载的数据随订阅版本保留，可供离线启动使用。
+- 导入与 VPN 启动共用本地 GeoSite 库，优先使用 APK 预置或已经更新的数据库。只有库缺失或损坏才按 `geox-url.geosite` 下载；启用自动更新后也用该地址刷新这份共用库。其他校验下载的 Geo 数据随订阅版本保留，可供离线启动使用。
 
 ## 验证
 

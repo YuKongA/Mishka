@@ -196,7 +196,7 @@
 -	return P.Join(p.homeDir, ASNName)
 -}
 +func (p *path) ASN() string { return p.GetAssetLocation(ASNName) }
-@@ -193,13 +162,12 @@
+@@ -193,13 +162,15 @@
 -func (p *path) GeoIP() string {
 -	files, err := os.ReadDir(p.homeDir)
 -	if err != nil {
@@ -215,14 +215,17 @@
 +func (p *path) GeoSite() string { return p.GetAssetLocation(GeositeName) }
 +
 +func (p *path) GetAssetLocation(file string) string {
++	if file == GeositeName && BundledGeoDir != "" {
++		return P.Join(BundledGeoDir, "geosite.dat")
++	}
 +	path := P.Join(p.homeDir, file)
 +	switch file {
-+	case ".geodata/geoip.metadb", ".geodata/geosite.dat", ".geodata/ASN.mmdb":
++	case ".geodata/geoip.metadb", ".geodata/ASN.mmdb":
 +		if _, err := os.Stat(path); BundledGeoDir != "" && os.IsNotExist(err) {
 +			seed := P.Join(BundledGeoDir, P.Base(file))
 +			if _, err := os.Stat(seed); err == nil {
 +				return seed
-@@ -209,24 +177 @@
+@@ -209,24 +180 @@
 -	return P.Join(p.homeDir, "GeoIP.dat")
 -}
 -

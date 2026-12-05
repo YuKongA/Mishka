@@ -10,6 +10,7 @@ import java.nio.file.attribute.FileTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ProfileGeodataTest {
@@ -39,6 +40,18 @@ class ProfileGeodataTest {
         ProfileFileOps.snapshotGeodata(live, revision)
         ProfileFileOps.snapshotGeodata(imported, revision)
         assertEquals("updated", File(revision, "${ProfileFileOps.GEO_CACHE}/GeoIP.dat").readText())
+    }
+
+    @Test
+    fun subscriptionSnapshotsDoNotCopyLegacyGeoSite() {
+        val source = folder.newFolder("source")
+        val cache = File(source, ProfileFileOps.GEO_CACHE).also { it.mkdir() }
+        val dest = folder.newFolder("dest")
+        for (name in listOf("geosite.dat", "geosite.dat-${"a".repeat(64)}")) {
+            File(cache, name).writeText("legacy database")
+            ProfileFileOps.snapshotGeodata(source, dest)
+            assertFalse(File(dest, "${ProfileFileOps.GEO_CACHE}/$name").exists())
+        }
     }
 
     @Test

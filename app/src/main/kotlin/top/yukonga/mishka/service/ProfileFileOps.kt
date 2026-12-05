@@ -258,7 +258,7 @@ object ProfileFileOps {
     internal const val GEO_CACHE = ".geodata"
     private val bundledGeo = listOf("geoip.metadb", "geosite.dat", "ASN.mmdb")
     private val bundledGeoLock = Mutex()
-    private val geoCacheName = Regex("(?:GeoIP\\.dat|geoip\\.metadb|geosite\\.dat|ASN\\.mmdb)(?:-[0-9a-f]{64})?")
+    private val geoCacheName = Regex("(?:GeoIP\\.dat|geoip\\.metadb|ASN\\.mmdb)(?:-[0-9a-f]{64})?")
 
     // 备份与编辑器都排除可重新下载的数据库（包括自定义来源）。
     internal val GEODATA_FILES = listOf(
