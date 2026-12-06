@@ -93,6 +93,7 @@ fun FileManagerEditorScreen(
                         TopBarIconButton(
                             enabled = canSave,
                             isLoading = isSaving,
+                            showBackground = false,
                             glassIcon = AppSymbols.Ok,
                             contentDescription = stringResource(R.string.file_manager_save),
                             onClick = onSave@{

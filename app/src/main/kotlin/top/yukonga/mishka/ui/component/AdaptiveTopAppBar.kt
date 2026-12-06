@@ -155,13 +155,17 @@ fun TopBarIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isLoading: Boolean = false,
+    showBackground: Boolean = true,
 ) {
     val tint = MiuixTheme.colorScheme.onSurface
     if (!enabled || isLoading) {
         Box(
             modifier = modifier
                 .size(GlassTopAppBarDefaults.ButtonSize)
-                .background(GlassTopAppBarDefaults.buttonFill(), CircleShape)
+                .then(
+                    if (showBackground) Modifier.background(GlassTopAppBarDefaults.buttonFill(), CircleShape)
+                    else Modifier,
+                )
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
                     disabled()
@@ -183,7 +187,11 @@ fun TopBarIconButton(
         return
     }
 
-    GlassIconButton(onClick = onClick, modifier = modifier) {
+    GlassIconButton(
+        onClick = onClick,
+        modifier = modifier,
+        surfaceAlpha = if (showBackground) 1f else 0f,
+    ) {
         Icon(
             imageVector = glassIcon,
             contentDescription = contentDescription,
