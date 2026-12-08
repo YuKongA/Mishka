@@ -73,6 +73,7 @@ import top.yukonga.mishka.ui.theme.ThemePaletteStyles
 import top.yukonga.mishka.ui.theme.TopBarBlurStyle
 import top.yukonga.mishka.ui.theme.label
 import top.yukonga.mishka.ui.theme.normalizeDensityScale
+import top.yukonga.mishka.ui.theme.rememberThemeColors
 import top.yukonga.mishka.ui.theme.summary
 import top.yukonga.mishka.ui.theme.writeThemeConfig
 import top.yukonga.mishka.ui.util.horizontalCutoutPadding
@@ -95,6 +96,7 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -202,6 +204,7 @@ fun ThemeSettingsScreen(
                     ) {
                         ThemeModePreview(
                             title = stringResource(R.string.settings_theme_light),
+                            themeConfig = themeConfig,
                             dark = false,
                             wide = isWideScreen,
                             isSelected = !isDark,
@@ -210,6 +213,7 @@ fun ThemeSettingsScreen(
                         )
                         ThemeModePreview(
                             title = stringResource(R.string.settings_theme_dark),
+                            themeConfig = themeConfig,
                             dark = true,
                             wide = isWideScreen,
                             isSelected = isDark,
@@ -509,6 +513,7 @@ private fun DensityScaleDialog(
 @Composable
 private fun ThemeModePreview(
     title: String,
+    themeConfig: ThemeConfig,
     dark: Boolean,
     wide: Boolean,
     isSelected: Boolean,
@@ -535,7 +540,8 @@ private fun ThemeModePreview(
                 )
                 .padding(6.dp),
         ) {
-            ThemeModeIllustration(dark = dark, wide = wide)
+            val monetColors = if (themeConfig.useMonet) rememberThemeColors(themeConfig, isDark = dark) else null
+            ThemeModeIllustration(dark = dark, wide = wide, monetColors = monetColors)
         }
         Text(
             text = title,
@@ -554,6 +560,7 @@ private fun ThemeModePreview(
 private fun ThemeModeIllustration(
     dark: Boolean,
     wide: Boolean,
+    monetColors: Colors?,
     modifier: Modifier = Modifier,
 ) {
     Canvas(
@@ -562,9 +569,11 @@ private fun ThemeModeIllustration(
             .aspectRatio(if (wide) 2f else 1f)
             .squircleClip(20.dp),
     ) {
-        drawRect(
-            brush = Brush.verticalGradient(listOf(Color(0xFF406EFF), Color(0xFF55B9FA))),
-        )
+        if (monetColors != null) {
+            drawRect(color = monetColors.background)
+        } else {
+            drawRect(brush = Brush.verticalGradient(listOf(Color(0xFF406EFF), Color(0xFF55B9FA))))
+        }
         val illustrationWidth = size.width * if (wide) 0.7f else 1f
         val start = (size.width - illustrationWidth) / 2f
         val unitX = illustrationWidth / 680f
@@ -572,16 +581,27 @@ private fun ThemeModeIllustration(
         val cornerUnit = minOf(unitX, unitY)
         val panelColor = if (dark) Color.Black.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.2f)
         val lineColor = if (dark) Color.White.copy(alpha = 0.35f) else Color(0xFF285ABC).copy(alpha = 0.6f)
-        for (top in listOf(148f, 356f)) {
+        for (index in 0..1) {
+            val top = 148f + 208f * index
+            val containerColor = when {
+                monetColors == null -> panelColor
+                index == 0 -> monetColors.secondaryContainerVariant
+                else -> monetColors.surfaceContainer
+            }
+            val contentColor = when {
+                monetColors == null -> lineColor
+                index == 0 -> monetColors.onSecondaryContainerVariant
+                else -> monetColors.onSurfaceContainer
+            }
             drawRoundRect(
-                color = panelColor,
+                color = containerColor,
                 topLeft = Offset(start + 48f * unitX, top * unitY),
                 size = Size(584f * unitX, 176f * unitY),
                 cornerRadius = CornerRadius(44f * cornerUnit),
             )
             for ((offset, width) in listOf(52f to 460f, 100f to 312f)) {
                 drawRoundRect(
-                    color = lineColor,
+                    color = contentColor,
                     topLeft = Offset(start + 112f * unitX, (top + offset) * unitY),
                     size = Size(width * unitX, 24f * unitY),
                     cornerRadius = CornerRadius(12f * cornerUnit),

@@ -1,9 +1,16 @@
 package top.yukonga.mishka.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.StorageKeys
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.Colors
+import top.yukonga.miuix.kmp.theme.ThemeColorSpec
+import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
+import top.yukonga.miuix.kmp.theme.platformDynamicColors
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 
 data class ThemeConfig(
@@ -28,6 +35,34 @@ fun ThemeConfig.resolveIsDark(systemDark: Boolean): Boolean = when (colorMode) {
     1 -> false
     2 -> true
     else -> systemDark
+}
+
+@Composable
+internal fun rememberThemeColors(config: ThemeConfig, isDark: Boolean): Colors {
+    val colorSchemeMode = when {
+        config.useMonet && isDark -> ColorSchemeMode.MonetDark
+        config.useMonet -> ColorSchemeMode.MonetLight
+        isDark -> ColorSchemeMode.Dark
+        else -> ColorSchemeMode.Light
+    }
+    val keyColor = when {
+        !config.useMonet -> null
+        config.accentColor == ThemeAccentColor.Default -> platformDynamicColors(isDark).primary
+        else -> config.accentColor.seedColor
+    }
+    val controller = remember(colorSchemeMode, keyColor, config.paletteStyle) {
+        ThemeController(
+            colorSchemeMode = colorSchemeMode,
+            keyColor = keyColor,
+            colorSpec = ThemeColorSpec.Spec2025,
+            paletteStyle = config.paletteStyle,
+        )
+    }
+    val colors = controller.currentColors()
+    val pureBlack = config.useMonet && config.pureBlack && isDark
+    return remember(colors, pureBlack) {
+        if (pureBlack) colors.copy(background = Color.Black, surface = Color.Black) else colors
+    }
 }
 
 fun normalizeDensityScale(value: Float): Float =

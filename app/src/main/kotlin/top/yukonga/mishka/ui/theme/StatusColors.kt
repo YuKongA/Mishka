@@ -47,36 +47,25 @@ object StatusColors {
         else -> danger
     }
 
-    /**
-     * 运行状态前景色。Monet 开启时 Running 跟随动态取色（primary），
-     * Pending/Stopped 保持固定警示黄/红——警示语义不随壁纸取色漂移。
-     */
     @Composable
     @ReadOnlyComposable
     fun runState(state: RunState): Color = when (state) {
-        RunState.Running ->
-            if (LocalAppMonetEnabled.current) MiuixTheme.colorScheme.primary else healthy
-
+        RunState.Running if LocalAppMonetEnabled.current -> MiuixTheme.colorScheme.onSecondaryContainerVariant
+        RunState.Running -> healthy
         RunState.Pending -> warning
+        RunState.Stopped if LocalAppMonetEnabled.current -> MiuixTheme.colorScheme.onErrorContainer
         RunState.Stopped -> danger
     }
 
-    /** 运行状态卡片背景色。Monet 开启时 Running 用动态 secondaryContainer。 */
     @Composable
     @ReadOnlyComposable
     fun runStateContainer(state: RunState): Color {
         val isDark = LocalAppDarkMode.current
         return when (state) {
-            RunState.Running ->
-                if (LocalAppMonetEnabled.current) {
-                    MiuixTheme.colorScheme.secondaryContainer
-                } else if (isDark) {
-                    Color(0xFF1A3825)
-                } else {
-                    Color(0xFFDFFAE4)
-                }
-
+            RunState.Running if LocalAppMonetEnabled.current -> MiuixTheme.colorScheme.secondaryContainerVariant
+            RunState.Running -> if (isDark) Color(0xFF1A3825) else Color(0xFFDFFAE4)
             RunState.Pending -> if (isDark) Color(0xFF3A3420) else Color(0xFFFFF8E1)
+            RunState.Stopped if LocalAppMonetEnabled.current -> MiuixTheme.colorScheme.errorContainer
             RunState.Stopped -> if (isDark) Color(0xFF3A2020) else Color(0xFFFDE8E8)
         }
     }
@@ -86,12 +75,16 @@ object StatusColors {
     @ReadOnlyComposable
     fun actionButton(action: ActionKind): ActionPalette {
         val isDark = LocalAppDarkMode.current
+        val useMonet = LocalAppMonetEnabled.current
+        val colors = MiuixTheme.colorScheme
         return when (action) {
+            ActionKind.Restart if useMonet -> ActionPalette(colors.primaryContainer, colors.onPrimaryContainer)
             ActionKind.Restart -> ActionPalette(
                 container = if (isDark) Color(0xFF1B3A26) else Color(0xFFDFF5E3),
                 content = if (isDark) Color(0xFF66BB6A) else Color(0xFF43A047),
             )
 
+            ActionKind.Stop if useMonet -> ActionPalette(colors.errorContainer, colors.onErrorContainer)
             ActionKind.Stop -> ActionPalette(
                 container = if (isDark) Color(0xFF3A1B1B) else Color(0xFFFDE8E8),
                 content = if (isDark) Color(0xFFEF5350) else Color(0xFFE53935),

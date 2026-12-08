@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.mishka.R
 import top.yukonga.mishka.ui.component.AppSymbols
+import top.yukonga.mishka.ui.theme.LocalAppMonetEnabled
 import top.yukonga.mishka.ui.theme.StatusColors
 import top.yukonga.mishka.util.FormatUtils
 import top.yukonga.mishka.viewmodel.HomeUiState
@@ -106,14 +107,17 @@ private fun LatencyHeader(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!state.latencyViaRules) {
+                    val monetColors = if (LocalAppMonetEnabled.current) MiuixTheme.colorScheme else null
+                    val contentColor = monetColors?.onTertiaryContainer ?: StatusColors.warning
+                    val containerColor = monetColors?.tertiaryContainer ?: contentColor.copy(alpha = 0.14f)
                     Text(
                         text = stringResource(R.string.home_latency_not_via_rules),
                         modifier = Modifier
-                            .squircleBackground(StatusColors.warning.copy(alpha = 0.14f), 6.dp)
+                            .squircleBackground(containerColor, 6.dp)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = StatusColors.warning,
+                        color = contentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

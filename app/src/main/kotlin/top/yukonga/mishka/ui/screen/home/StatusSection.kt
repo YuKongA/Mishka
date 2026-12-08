@@ -52,6 +52,7 @@ import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
 import top.yukonga.mishka.ui.component.mirrorInRtl
 import top.yukonga.mishka.ui.theme.ActionKind
 import top.yukonga.mishka.ui.theme.ActionPalette
+import top.yukonga.mishka.ui.theme.LocalAppMonetEnabled
 import top.yukonga.mishka.ui.theme.RunState
 import top.yukonga.mishka.ui.theme.StatusColors
 import top.yukonga.mishka.viewmodel.HomeUiState
@@ -118,6 +119,13 @@ internal fun StatusContent(
     }
     val statusTint = StatusColors.runState(runState)
     val statusContainer = StatusColors.runStateContainer(runState)
+    val useMonetStatusColors = LocalAppMonetEnabled.current && runState != RunState.Pending
+    val statusSummaryColor = if (useMonetStatusColors) statusTint else MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val statusIconTint = if (useMonetStatusColors && runState == RunState.Stopped) {
+        MiuixTheme.colorScheme.error
+    } else {
+        statusTint
+    }
 
     var showModeDialog by remember { mutableStateOf(false) }
     var showTunStackDialog by remember { mutableStateOf(false) }
@@ -192,7 +200,7 @@ internal fun StatusContent(
         val statusCard = @Composable { modifier: Modifier ->
             Card(
                 modifier = modifier,
-                colors = CardDefaults.defaultColors(color = statusContainer),
+                colors = CardDefaults.defaultColors(color = statusContainer, contentColor = statusTint),
             ) {
                 val statusIcon = if (isRunning) CheckCircleOutlineIcon else RemoveCircleOutlineIcon
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -205,7 +213,7 @@ internal fun StatusContent(
                         Icon(
                             modifier = Modifier.size(136.dp),
                             imageVector = statusIcon,
-                            tint = statusTint,
+                            tint = statusIconTint,
                             contentDescription = null,
                         )
                     }
@@ -224,7 +232,6 @@ internal fun StatusContent(
                             },
                             fontSize = 20.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = statusTint,
                         )
                         Spacer(Modifier.height(2.dp))
                         val versionText = state.version.ifBlank { BuildConfig.MIHOMO_VERSION }
@@ -232,14 +239,14 @@ internal fun StatusContent(
                             text = versionText,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            color = statusSummaryColor,
                         )
                         if (uptime.isNotBlank()) {
                             Text(
                                 text = uptime,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                color = statusSummaryColor,
                             )
                         }
                     }

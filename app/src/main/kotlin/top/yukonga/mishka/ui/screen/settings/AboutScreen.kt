@@ -71,8 +71,8 @@ import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
@@ -354,7 +354,7 @@ private fun AboutContent(
                                     "quickie" to "https://github.com/G00fY2/quickie",
                                 )
                             }
-                            ossProjects.forEach { (name, url) ->
+                            ossProjects.forEach { [name, url] ->
                                 ArrowPreference(
                                     title = name,
                                     summary = url.removePrefix("https://"),
