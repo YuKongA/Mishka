@@ -1,0 +1,90 @@
+--- a/dns/server.go
++++ b/dns/server.go
+@@ -86,11 +86,8 @@
+ 
+-	var err error
+-	defer func() {
+-		if err != nil {
+-			log.Errorln("Start DNS server error: %s", err.Error())
+-		}
+-	}()
+-
+ 	_, port, err := net.SplitHostPort(addr)
+-	if port == "0" || port == "" || err != nil {
++	if err != nil {
++		log.Errorln("Start DNS server error: %s", err.Error())
++		return
++	}
++	if port == "0" || port == "" {
+ 		return
+@@ -101,9 +98,4 @@
+ 
+-	go func() {
+-		p, err := lc.ListenPacket(context.Background(), "udp", addr)
+-		if err != nil {
+-			log.Errorln("Start DNS server(UDP) error: %s", err.Error())
+-			return
+-		}
+-
++	p, err := lc.ListenPacket(context.Background(), "udp", addr)
++	if err == nil {
+ 		if err := sockopt.UDPReuseaddr(p); err != nil {
+@@ -111,20 +103,42 @@
+ 		}
++		udp := &D.Server{Addr: addr, PacketConn: p, Handler: server.UDPHandler()}
++		if err = activateServer(udp); err == nil {
++			server.udpServer = udp
++			log.Infoln("DNS server(UDP) listening at: %s", p.LocalAddr().String())
++		} else {
++			_ = p.Close()
++		}
++	}
++	if err != nil {
++		log.Errorln("Start DNS server(UDP) error: %s", err.Error())
++	}
+ 
+-		log.Infoln("DNS server(UDP) listening at: %s", p.LocalAddr().String())
+-		server.udpServer = &D.Server{Addr: addr, PacketConn: p, Handler: server.UDPHandler()}
+-		_ = server.udpServer.ActivateAndServe()
+-	}()
++	l, err := lc.Listen(context.Background(), "tcp", addr)
++	if err == nil {
++		tcp := &D.Server{Addr: addr, Listener: l, Handler: server.TCPHandler()}
++		if err = activateServer(tcp); err == nil {
++			server.tcpServer = tcp
++			log.Infoln("DNS server(TCP) listening at: %s", l.Addr().String())
++		} else {
++			_ = l.Close()
++		}
++	}
++	if err != nil {
++		log.Errorln("Start DNS server(TCP) error: %s", err.Error())
++	}
++}
+ 
+-	go func() {
+-		l, err := lc.Listen(context.Background(), "tcp", addr)
+-		if err != nil {
+-			log.Errorln("Start DNS server(TCP) error: %s", err.Error())
+-			return
+-		}
+-
+-		log.Infoln("DNS server(TCP) listening at: %s", l.Addr().String())
+-		server.tcpServer = &D.Server{Addr: addr, Listener: l, Handler: server.TCPHandler()}
+-		_ = server.tcpServer.ActivateAndServe()
+-	}()
+-
++// Node resolvers may query this listener during startup. Shutdown must also
++// see both servers before the VPN can stop or replace the session.
++func activateServer(s *D.Server) error {
++	started := make(chan struct{})
++	s.NotifyStartedFunc = func() { close(started) }
++	done := make(chan error, 1)
++	go func() { done <- s.ActivateAndServe() }()
++	select {
++	case <-started:
++		return nil
++	case err := <-done:
++		return err
++	}
+ }

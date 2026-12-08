@@ -296,7 +296,7 @@ class HomeViewModel(
         initialLoadJob?.cancel()
         initialLoadJob = viewModelScope.launch {
             val config = loadConfig(repo)
-            if (repository === repo) startLatencyTest(repo, config?.mixedPort, automatic = true)
+            if (repository === repo) startLatencyTest(repo, config, automatic = true)
         }
         refreshProviderTraffic(repo, subscriptionId)
     }
@@ -718,27 +718,28 @@ class HomeViewModel(
         startLatencyTest(repo)
     }
 
-    private fun startLatencyTest(repo: MihomoRepository, initialPort: Int? = null, automatic: Boolean = false) {
+    private fun startLatencyTest(repo: MihomoRepository, initialConfig: MihomoConfig? = null, automatic: Boolean = false) {
         if (latencyJob?.isActive == true) return
         _uiState.update { it.copy(isTestingLatency = true) }
 
         latencyJob = viewModelScope.launch {
             try {
-                val port = initialPort ?: repo.getConfig().getOrElse {
+                val config = initialConfig ?: repo.getConfig().getOrElse {
                     if (it is CancellationException) throw it
                     return@launch
-                }.mixedPort
+                }
                 if (repository !== repo) return@launch
-                val mixedPort = port.takeIf { it in 1..65535 }
-                _uiState.update { it.copy(latencyViaRules = mixedPort != null) }
+                val proxyPort = config.mixedPort.takeIf { it in 1..65535 }
+                    ?: config.port.takeIf { it in 1..65535 }
+                _uiState.update { it.copy(latencyViaRules = proxyPort != null) }
                 coroutineScope {
                     for (probe in LatencyProbe.entries) launch {
-                        if (automatic && mixedPort != null) {
+                        if (automatic && proxyPort != null) {
                             repo.awaitStartupEgress(Url(probe.url).host).onFailure {
                                 if (it is CancellationException) throw it
                             }
                         }
-                        val delay = measureLatency(repo, mixedPort, probe)
+                        val delay = measureLatency(repo, proxyPort, probe)
                         if (repository === repo) {
                             _uiState.update {
                                 when (probe) {
@@ -758,12 +759,12 @@ class HomeViewModel(
 
     private suspend fun measureLatency(
         repo: MihomoRepository,
-        mixedPort: Int?,
+        proxyPort: Int?,
         probe: LatencyProbe,
     ): Int {
-        if (mixedPort != null) return latencyTester.measure(mixedPort, probe.url, LATENCY_TIMEOUT_MILLIS)
+        if (proxyPort != null) return latencyTester.measure(proxyPort, probe.url, LATENCY_TIMEOUT_MILLIS)
 
-        // 未启用 mixed-port 时仍可拨测 GLOBAL，整轮结果一并标注未经规则。
+        // 无 HTTP 代理入口时回退到 GLOBAL，整轮结果一并标注未经规则。
         return repo.getProxyDelay("GLOBAL", probe.url, LATENCY_TIMEOUT_MILLIS.toInt()).getOrElse {
             if (it is CancellationException) throw it
             return DelayResult.FAILED

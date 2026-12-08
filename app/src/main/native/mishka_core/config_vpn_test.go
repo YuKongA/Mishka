@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/listener"
+	D "github.com/miekg/dns"
 	"mishka_core/embedctx"
 )
 
@@ -51,6 +53,79 @@ dns: {enable: true, nameserver: ['9.9.9.9', 'system://']}
 			if raw.Mode.String() != tt.wantMode || raw.Interface != "" || raw.RoutingMark != 0 || raw.ExternalController != "" || raw.Profile.StoreSelected || !raw.Profile.StoreFakeIP {
 				t.Fatalf("unexpected merged mode or platform options: mode=%v interface=%q routing-mark=%d controller=%q profile=%+v", raw.Mode, raw.Interface, raw.RoutingMark, raw.ExternalController, raw.Profile)
 			}
+		})
+	}
+}
+
+func TestVPNProfileDNSResolvesNodesAndReleasesListener(t *testing.T) {
+	const hostname = "node.mishka.test."
+	upstream, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = upstream.Close() })
+	// Use a real upstream so the proxy resolver cannot answer from a hosts entry.
+	upstreamServer := &D.Server{
+		PacketConn: upstream,
+		Handler: D.HandlerFunc(func(w D.ResponseWriter, request *D.Msg) {
+			reply := new(D.Msg).SetReply(request)
+			if request.Question[0].Qtype == D.TypeA {
+				reply.Answer = []D.RR{&D.A{
+					Hdr: D.RR_Header{Name: hostname, Rrtype: D.TypeA, Class: D.ClassINET, Ttl: 60},
+					A:   net.IPv4(192, 0, 2, 10),
+				}}
+			}
+			_ = w.WriteMsg(reply)
+		}),
+	}
+	go func() { _ = upstreamServer.ActivateAndServe() }()
+
+	reserved, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := reserved.Addr().String()
+	_ = reserved.Close()
+	profile := fmt.Sprintf(`proxies: [{name: local, type: direct}]
+dns:
+  enable: true
+  listen: %q
+  enhanced-mode: fake-ip
+  fake-ip-filter: ['+.mishka.test']
+  nameserver: [%q]
+  proxy-server-nameserver: [%q]
+`, addr, upstream.LocalAddr().String(), addr)
+	for _, phase := range []string{"start", "restart"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			embedctx.Set(ctx)
+			cfg := parseRuntimeConfig(t, []byte(profile), "")
+			s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+			defer s.stop()
+			if err := s.applyConfig(cfg, nil); err != nil {
+				t.Fatal(err)
+			}
+			ips, err := resolver.ProxyServerHostResolver.LookupIPv4(ctx, hostname)
+			if err != nil || len(ips) != 1 || ips[0].String() != "192.0.2.10" {
+				t.Fatalf("node address via profile DNS = %v, %v", ips, err)
+			}
+			request := new(D.Msg).SetQuestion(hostname, D.TypeA)
+			reply, _, err := (&D.Client{Net: "tcp"}).ExchangeContext(ctx, request, addr)
+			if err != nil || len(reply.Answer) != 1 || reply.Answer[0].(*D.A).A.String() != "192.0.2.10" {
+				t.Fatalf("DNS over TCP = %v, %v", reply, err)
+			}
+			s.stop()
+			tcp, err := net.Listen("tcp4", addr)
+			if err != nil {
+				t.Fatalf("DNS TCP port held after stop: %v", err)
+			}
+			_ = tcp.Close()
+			udp, err := net.ListenPacket("udp4", addr)
+			if err != nil {
+				t.Fatalf("DNS UDP port held after stop: %v", err)
+			}
+			_ = udp.Close()
 		})
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/metacubex/mihomo/component/updater"
 	"github.com/metacubex/mihomo/config"
 	Const "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
@@ -174,6 +175,7 @@ func (s *vpnSession) stop() {
 				ingress.close()
 			}
 			if s.applied {
+				dns.ReCreateServer("", nil, nil)
 				listener.ReCreateMixed(0, tunnel.Tunnel)
 				listener.ReCreateHTTP(0, tunnel.Tunnel)
 				listener.ReCreateSocks(0, tunnel.Tunnel)
