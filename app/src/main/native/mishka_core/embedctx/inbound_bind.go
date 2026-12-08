@@ -145,7 +145,7 @@ func profileBindAddress(network, addr string, allowLAN bool) string {
 		return addr
 	}
 	ip, err := netip.ParseAddr(host)
-	if host != "" && (err != nil || allowLAN || ip.Unmap().IsLoopback()) {
+	if host != "" && (allowLAN || (err == nil && ip.Unmap().IsLoopback())) {
 		return addr
 	}
 	if ip.Is6() && !ip.Is4In6() || network == "tcp6" || network == "udp6" {

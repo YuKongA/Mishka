@@ -32,9 +32,50 @@
 +					if errors.Is(err, net.ErrClosed) || sl.closed {
 --- a/listener/sing_vmess/server.go
 +++ b/listener/sing_vmess/server.go
+@@ -45 +45 @@
+-func New(config LC.VmessServer, lc C.InboundListenConfig, tunnel C.Tunnel, additions ...inbound.Addition) (sl *Listener, err error) {
++func New(config LC.VmessServer, lc C.InboundListenConfig, tunnel C.Tunnel, additions ...inbound.Addition) (result *Listener, err error) {
+@@ -52 +52 @@
+-			_listener = sl
++			_listener = result
+@@ -93 +93,6 @@
+-	sl = &Listener{false, config, nil, service}
++	sl := &Listener{false, config, nil, service}
++	defer func() {
++		if err != nil {
++			_ = sl.Close()
++		}
++	}()
 @@ -293 +293 @@
 -					if sl.closed {
 +					if errors.Is(err, net.ErrClosed) || sl.closed {
+--- a/listener/tuic/server.go
++++ b/listener/tuic/server.go
+@@ -30 +29,0 @@
+-	closed       bool
+@@ -36 +35 @@
+-func New(config LC.TuicServer, lc C.InboundListenConfig, tunnel C.Tunnel, additions ...inbound.Addition) (*Listener, error) {
++func New(config LC.TuicServer, lc C.InboundListenConfig, tunnel C.Tunnel, additions ...inbound.Addition) (_ *Listener, err error) {
+@@ -176 +175,6 @@
+-	sl := &Listener{false, config, nil, nil}
++	sl := &Listener{config: config}
++	defer func() {
++		if err != nil {
++			_ = sl.Close()
++		}
++	}()
+@@ -200,8 +204 @@
+-		go func() {
+-			err := server.Serve()
+-			if err != nil {
+-				if sl.closed {
+-					return
+-				}
+-			}
+-		}()
++		go func() { _ = server.Serve() }()
+@@ -214 +210,0 @@
+-	l.closed = true
 --- a/listener/snell/server.go
 +++ b/listener/snell/server.go
 @@ -131 +131 @@

@@ -16,6 +16,7 @@ func TestProfileBindLANPolicy(t *testing.T) {
 	}{
 		{"omitted address with LAN enabled", ":0", "127.0.0.1", true},
 		{"wildcard with LAN disabled", "0.0.0.0:0", "127.0.0.1", false},
+		{"host name with LAN disabled", "not-resolved.invalid:0", "127.0.0.1", false},
 		{"explicit wildcard with LAN enabled", "0.0.0.0:0", "0.0.0.0", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

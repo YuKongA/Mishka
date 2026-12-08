@@ -229,9 +229,9 @@
 @@ -107 +122,5 @@
 -	updateListeners(cfg.General, cfg.Listeners, force)
 +	if forVPN {
-+		updateListeners(cfg.General, nil, force)
++		updateListeners(cfg.General, nil, force, true)
 +	} else {
-+		updateListeners(cfg.General, cfg.Listeners, force)
++		updateListeners(cfg.General, cfg.Listeners, force, false)
 +	}
 @@ -110 +129,3 @@
 -	updateTunnels(cfg.Tunnels)
@@ -271,6 +271,22 @@
 +	}
 @@ -122,0 +167 @@
 +	return nil
+@@ -186 +231 @@
+-func updateListeners(general *config.General, listeners map[string]C.InboundListener, force bool) {
++func updateListeners(general *config.General, listeners map[string]C.InboundListener, force, forVPN bool) {
+@@ -202,3 +247,9 @@
+-	listener.ReCreateRedir(general.RedirPort, tunnel.Tunnel)
+-	listener.ReCreateTProxy(general.TProxyPort, tunnel.Tunnel)
+-	listener.ReCreateMixed(general.MixedPort, tunnel.Tunnel)
++	if !forVPN {
++		listener.ReCreateRedir(general.RedirPort, tunnel.Tunnel)
++		listener.ReCreateTProxy(general.TProxyPort, tunnel.Tunnel)
++	}
++	listener.ReCreateMixed(general.MixedPort, tunnel.Tunnel)
++	if forVPN {
++		// VPN listeners start after the host reserves its sockets.
++		return
++	}
 @@ -318 +357,28 @@
 -func loadProvider[T P.Provider](providers map[string]T) {
 +func loadProvider[T P.Provider](providers map[string]T, stage int, requiresInitial func(T) bool) error {
