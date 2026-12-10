@@ -198,7 +198,7 @@ fun ThemeSettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                            .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
