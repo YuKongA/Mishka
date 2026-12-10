@@ -21,8 +21,8 @@ import top.yukonga.mishka.ui.theme.LocalAppDarkMode
 import top.yukonga.mishka.ui.theme.LocalAppMonetEnabled
 import top.yukonga.mishka.ui.theme.LocalContainerSize
 import top.yukonga.mishka.ui.theme.LocalPlatformDensity
+import top.yukonga.mishka.ui.theme.MishkaTheme
 import top.yukonga.mishka.ui.theme.ThemeConfig
-import top.yukonga.mishka.ui.theme.rememberThemeColors
 import top.yukonga.mishka.ui.theme.resolveIsDark
 import top.yukonga.mishka.viewmodel.AppProxyViewModel
 import top.yukonga.mishka.viewmodel.AutomationViewModel
@@ -71,7 +71,7 @@ fun App(
     onRestartApp: () -> Unit = {},
 ) {
     val isDark = themeConfig.resolveIsDark(isSystemInDarkTheme())
-    MiuixTheme(colors = rememberThemeColors(themeConfig, isDark)) {
+    MishkaTheme(themeConfig, isDark) {
         val currentDensity = LocalDensity.current
         val appDensity = remember(currentDensity, themeConfig.densityScale) {
             Density(

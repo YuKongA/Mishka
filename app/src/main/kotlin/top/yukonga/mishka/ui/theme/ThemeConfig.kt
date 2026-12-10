@@ -7,6 +7,7 @@ import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.StorageKeys
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.Colors
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
@@ -38,7 +39,18 @@ fun ThemeConfig.resolveIsDark(systemDark: Boolean): Boolean = when (colorMode) {
 }
 
 @Composable
-internal fun rememberThemeColors(config: ThemeConfig, isDark: Boolean): Colors {
+internal fun MishkaTheme(config: ThemeConfig, isDark: Boolean, content: @Composable () -> Unit) {
+    MiuixTheme(controller = rememberThemeController(config, isDark)) {
+        MiuixTheme(colors = themeBackground(MiuixTheme.colorScheme, config, isDark), content = content)
+    }
+}
+
+@Composable
+internal fun rememberThemeColors(config: ThemeConfig, isDark: Boolean): Colors =
+    themeBackground(rememberThemeController(config, isDark).currentColors(), config, isDark)
+
+@Composable
+private fun rememberThemeController(config: ThemeConfig, isDark: Boolean): ThemeController {
     val colorSchemeMode = when {
         config.useMonet && isDark -> ColorSchemeMode.MonetDark
         config.useMonet -> ColorSchemeMode.MonetLight
@@ -50,7 +62,7 @@ internal fun rememberThemeColors(config: ThemeConfig, isDark: Boolean): Colors {
         config.accentColor == ThemeAccentColor.Default -> platformDynamicColors(isDark).primary
         else -> config.accentColor.seedColor
     }
-    val controller = remember(colorSchemeMode, keyColor, config.paletteStyle) {
+    return remember(colorSchemeMode, keyColor, config.paletteStyle) {
         ThemeController(
             colorSchemeMode = colorSchemeMode,
             keyColor = keyColor,
@@ -58,12 +70,14 @@ internal fun rememberThemeColors(config: ThemeConfig, isDark: Boolean): Colors {
             paletteStyle = config.paletteStyle,
         )
     }
-    val colors = controller.currentColors()
-    val pureBlack = config.useMonet && config.pureBlack && isDark
-    return remember(colors, pureBlack) {
-        if (pureBlack) colors.copy(background = Color.Black, surface = Color.Black) else colors
-    }
 }
+
+private fun themeBackground(colors: Colors, config: ThemeConfig, isDark: Boolean): Colors =
+    if (config.useMonet && config.pureBlack && isDark) {
+        colors.copy(background = Color.Black, surface = Color.Black)
+    } else {
+        colors
+    }
 
 fun normalizeDensityScale(value: Float): Float =
     if (value.isFinite()) value.coerceIn(MinDensityScale, MaxDensityScale) else DefaultDensityScale
