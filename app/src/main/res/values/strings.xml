@@ -334,7 +334,6 @@
     <string name="settings_auto_restart">Restart on Boot</string>
     <string name="settings_auto_restart_summary">Restore the proxy that was running before a reboot or app update</string>
     <string name="settings_theme_title">Appearance &amp; Theme</string>
-    <string name="settings_theme_group_color">Color &amp; Theme</string>
     <string name="settings_theme_group_interface">Interface &amp; Effects</string>
     <string name="settings_theme_group_navigation">Navigation</string>
     <string name="settings_theme_summary">Color, blur, scale and gestures</string>
@@ -342,7 +341,6 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_monet">Monet Colors</string>
-    <string name="settings_theme_monet_summary">Use the system dynamic color palette when available</string>
     <string name="settings_theme_blur">Blur Effects</string>
     <string name="settings_theme_blur_summary">Blur top and bottom bars</string>
     <string name="settings_theme_blur_style">Top bar blur style</string>

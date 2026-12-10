@@ -332,7 +332,6 @@
     <string name="settings_auto_restart">開機後自動重啟</string>
     <string name="settings_auto_restart_summary">開機或應用程式更新後還原上次執行的代理</string>
     <string name="settings_theme_title">外觀與主題</string>
-    <string name="settings_theme_group_color">顏色與主題</string>
     <string name="settings_theme_group_interface">介面與效果</string>
     <string name="settings_theme_group_navigation">導覽</string>
     <string name="settings_theme_summary">顏色、模糊、縮放與手勢</string>
@@ -340,7 +339,6 @@
     <string name="settings_theme_light">淺色</string>
     <string name="settings_theme_dark">深色</string>
     <string name="settings_theme_monet">Monet 取色</string>
-    <string name="settings_theme_monet_summary">可用時使用系統動態取色</string>
     <string name="settings_theme_blur">模糊效果</string>
     <string name="settings_theme_blur_summary">啟用頂部列與底部列表面模糊</string>
     <string name="settings_theme_blur_style">頂欄模糊樣式</string>

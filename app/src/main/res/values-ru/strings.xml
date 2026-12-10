@@ -333,7 +333,6 @@
     <string name="settings_auto_restart">Перезапуск при загрузке</string>
     <string name="settings_auto_restart_summary">Восстанавливать работу прокси после перезагрузки устройства или обновления приложения</string>
     <string name="settings_theme_title">Внешний вид и тема</string>
-    <string name="settings_theme_group_color">Цвет и тема</string>
     <string name="settings_theme_group_interface">Интерфейс и эффекты</string>
     <string name="settings_theme_group_navigation">Навигация</string>
     <string name="settings_theme_summary">Цвет, размытие и масштаб интерфейса; настройки навигации и жестов</string>
@@ -341,7 +340,6 @@
     <string name="settings_theme_light">Светлая</string>
     <string name="settings_theme_dark">Темная</string>
     <string name="settings_theme_monet">Цвета Monet</string>
-    <string name="settings_theme_monet_summary">Использовать динамические системные цвета Material You</string>
     <string name="settings_theme_blur">Эффекты размытия</string>
     <string name="settings_theme_blur_summary">Включить размытие для панелей и слоев интерфейса</string>
     <string name="settings_theme_blur_style">Стиль размытия верхней панели</string>
