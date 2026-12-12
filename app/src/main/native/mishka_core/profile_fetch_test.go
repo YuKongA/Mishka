@@ -55,6 +55,22 @@ func TestProfileFetchCancellationStopsDownloadBeforeReturn(t *testing.T) {
 	}
 }
 
+func TestProfileFetchSubscriptionUserinfo(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("subscription-userinfo", "Upload = 17; download=12.9; total = 90.2; expire=invalid")
+		_, _ = w.Write([]byte("proxies: [{name: test-direct, type: direct}]\nrules: ['MATCH,test-direct']\n"))
+	}))
+	defer server.Close()
+
+	result, err := runFetchAndValid(context.Background(), 3, t.TempDir(), server.URL, true, nil, "test-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Upload != 17 || result.Download != 12 || result.Total != 90 || result.Expire != 0 {
+		t.Fatalf("unexpected subscription quota: %+v", result)
+	}
+}
+
 func TestProfileFetchUpdateIntervalHeader(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

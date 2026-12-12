@@ -197,12 +197,13 @@ abstract class DownloadGeoFilesTask : DefaultTask() {
 }
 
 val downloadGeoFiles = tasks.register<DownloadGeoFilesTask>("downloadGeoFiles") {
-    description = "Download the prebuilt GeoIP/GeoSite data files into the assets source set"
+    description = "Download the prebuilt Geo data and rule bundle into the assets source set"
     sources.set(
         mapOf(
             "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb" to "geoip.metadb",
             "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat" to "geosite.dat",
             "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb" to "ASN.mmdb",
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/BundleMRS.7z" to "BundleMRS.7z",
         )
     )
     outputDir.set(layout.projectDirectory.dir("src/main/assets"))

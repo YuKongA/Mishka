@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"mishka_core/embedctx"
 
 	"github.com/metacubex/bbolt"
+	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
@@ -37,7 +39,7 @@ func writeProviderFixture(t *testing.T, dir, file, contents string) {
 }
 
 func TestProviderRefreshKeepsUsableCacheAndQuota(t *testing.T) {
-	const accepted = "upload=3; download=5; total=20; expire=12"
+	const accepted = "Upload = 3.9; download=5; Total = 20.5; expire=12"
 	for _, bad := range []struct{ name, body string }{
 		{"empty", ""},
 		{"invalid", "proxies: [{name: other, type: unknown}]"},
@@ -148,12 +150,81 @@ func TestProviderRequiredContentsAndFallback(t *testing.T) {
 	}
 }
 
+func TestProviderSharedBundleAndRemoteRefresh(t *testing.T) {
+	// 7z archive containing domains.txt with a single domain rule: +.example.org
+	archive, err := base64.StdEncoding.DecodeString("N3q8ryccAAMYLeMVGQAAAAAAAABuAAAAAAAAAPdo59wAFYuJKFlJbuJWqAXwquVRtbz2f//y/AAAAQQGAAEJGQAHCwEAASMDAQEFXQAAgAAMDgAICgE8K7FFAAAFAREZAGQAbwBtAGEAaQBuAHMALgB0AHgAdAAAABQKAQD++M2VRIrdARIKAQD++M2VRIrdARMKAQBcz82VRIrdARUGAQAggKSBAAA=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, previousShared := t.TempDir(), C.BundledGeoDir
+	writeProviderFixture(t, shared, "BundleMRS.7z", string(archive))
+	C.BundledGeoDir = shared
+	defer func() { C.BundledGeoDir = previousShared }()
+
+	for _, tc := range []struct {
+		name, entry, cache, domain string
+		downloads                  int32
+	}{
+		{"use-bundle", "domains.txt", "", "www.example.org", 0},
+		{"missing-entry", "missing.txt", "", "www.remote.test", 1},
+		{"refresh-existing-cache", "domains.txt", "+.cached.test\n", "www.remote.test", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			var requests atomic.Int32
+			mux := http.NewServeMux()
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			ruleURL := server.URL + "/rules"
+			profile := fmt.Sprintf("proxies: [{name: local, type: direct}]\nrule-providers:\n  rules: {type: http, url: '%s', behavior: domain, format: text, path-in-bundle: %s}\n", ruleURL, tc.entry)
+			mux.HandleFunc("/config", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, profile) })
+			mux.HandleFunc("/rules", func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				fmt.Fprintln(w, "+.remote.test")
+			})
+			if tc.cache != "" {
+				if err := os.Mkdir(filepath.Join(dir, "rules"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				writeProviderFixture(t, dir, filepath.Join("rules", utils.MakeHash([]byte(ruleURL)).String()), tc.cache)
+			}
+			if _, err := runFetchAndValid(context.Background(), 52, dir, server.URL+"/config", true, nil, ""); err != nil {
+				t.Fatal(err)
+			}
+			if n := requests.Load(); n != tc.downloads {
+				t.Fatalf("import made %d rule downloads, want %d", n, tc.downloads)
+			}
+
+			previous := C.Path.HomeDir()
+			C.SetHomeDir(dir)
+			defer func() { resetProfileCache(); C.SetHomeDir(previous) }()
+			embedctx.Set(context.Background())
+			raw, err := compileRaw([]byte(profile), nil, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.ParseRawConfig(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer destroyProviders(cfg)
+			p := cfg.RuleProviders["rules"]
+			if err := p.Initial(); err != nil {
+				t.Fatal(err)
+			}
+			if !p.Match(&C.Metadata{Host: tc.domain}, C.RuleMatchHelper{}) {
+				t.Fatalf("runtime rules did not match %s", tc.domain)
+			}
+		})
+	}
+}
+
 func TestProviderUnavailableRemoteRuleSetLoadsAtRuntime(t *testing.T) {
 	var mrs bytes.Buffer
 	if err := ruleProvider.ConvertToMrs([]byte("+.example.org\n"), P.Domain, P.TextRule, &mrs); err != nil {
 		t.Fatal(err)
 	}
-	for _, failure := range []string{"interrupted-body", "http-unavailable", "invalid-mrs", "empty", "oversize"} {
+	for _, failure := range []string{"interrupted-body", "http-unavailable", "corrupt-bundle", "invalid-mrs", "empty", "oversize"} {
 		t.Run(failure, func(t *testing.T) {
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -162,7 +233,7 @@ func TestProviderUnavailableRemoteRuleSetLoadsAtRuntime(t *testing.T) {
 					case "interrupted-body":
 						w.Header().Set("Content-Length", fmt.Sprint(mrs.Len()))
 						_, _ = w.Write(mrs.Bytes()[:1])
-					case "http-unavailable":
+					case "http-unavailable", "corrupt-bundle":
 						w.WriteHeader(http.StatusServiceUnavailable)
 					case "invalid-mrs":
 						_, _ = w.Write(mrs.Bytes()[:1])
@@ -176,8 +247,15 @@ func TestProviderUnavailableRemoteRuleSetLoadsAtRuntime(t *testing.T) {
 			defer server.Close()
 			dir := t.TempDir()
 			options := ""
-			if failure == "oversize" {
+			switch failure {
+			case "oversize":
 				options = ", size-limit: 1"
+			case "corrupt-bundle":
+				previousShared := C.BundledGeoDir
+				C.BundledGeoDir = t.TempDir()
+				defer func() { C.BundledGeoDir = previousShared }()
+				writeProviderFixture(t, C.BundledGeoDir, "BundleMRS.7z", "corrupt archive")
+				options = ", path-in-bundle: domains.mrs"
 			}
 			profile := fmt.Sprintf("proxies: [{name: local, type: direct}]\nrule-providers:\n  remote: {type: http, url: '%s', path: remote.mrs, behavior: domain, format: mrs%s}\nrules: ['RULE-SET,remote,REJECT', 'MATCH,DIRECT']\n", server.URL, options)
 			writeProviderFixture(t, dir, "config.yaml", profile)

@@ -256,7 +256,7 @@ object ProfileFileOps {
     // === GeoIP 共享管理 ===
 
     internal const val GEO_CACHE = ".geodata"
-    private val bundledGeo = listOf("geoip.metadb", "geosite.dat", "ASN.mmdb")
+    private val bundledGeo = listOf("geoip.metadb", "geosite.dat", "ASN.mmdb", "BundleMRS.7z")
     private val bundledGeoLock = Mutex()
     private val geoCacheName = Regex("(?:GeoIP\\.dat|geoip\\.metadb|ASN\\.mmdb)(?:-[0-9a-f]{64})?")
 
@@ -268,6 +268,7 @@ object ProfileFileOps {
         "geoip.dat", "GeoIP.dat",
         "geosite.dat", "GeoSite.dat",
         "ASN.mmdb", "asn.mmdb",
+        "BundleMRS.7z", "bundlemrs.7z",
     )
 
     fun getGeodataDir(context: Context): File {

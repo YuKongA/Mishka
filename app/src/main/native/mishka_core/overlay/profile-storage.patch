@@ -196,7 +196,13 @@
 -	return P.Join(p.homeDir, ASNName)
 -}
 +func (p *path) ASN() string { return p.GetAssetLocation(ASNName) }
-@@ -193,13 +162,15 @@
+@@ -166 +135,4 @@
+-func (p *path) BundleMRS() string {
++func (p *path) BundleMRS() string {
++	if BundledGeoDir != "" {
++		return P.Join(BundledGeoDir, "BundleMRS.7z")
++	}
+@@ -193,13 +165,15 @@
 -func (p *path) GeoIP() string {
 -	files, err := os.ReadDir(p.homeDir)
 -	if err != nil {
@@ -225,7 +231,7 @@
 +			seed := P.Join(BundledGeoDir, P.Base(file))
 +			if _, err := os.Stat(seed); err == nil {
 +				return seed
-@@ -209,24 +180 @@
+@@ -209,24 +183 @@
 -	return P.Join(p.homeDir, "GeoIP.dat")
 -}
 -
