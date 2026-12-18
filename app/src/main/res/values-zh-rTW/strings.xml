@@ -56,6 +56,7 @@
 
     <!-- Service Errors -->
     <string name="error_vpn_denied">VPN 權限遭拒</string>
+    <string name="error_vpn_permission_required">請開啟 Mishka，點選「啟動」並授予 VPN 權限</string>
     <string name="error_vpn_no_selected_apps">請至少選取一個已安裝且不是 Mishka 的應用程式，再啟動 VPN</string>
     <string name="error_generic_start_failed">啟動失敗: %1$s</string>
     <string name="error_foreground_failed">前景服務啟動失敗: %1$s</string>

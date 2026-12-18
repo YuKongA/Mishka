@@ -76,18 +76,18 @@ class ProxyServiceController(private val context: Context) {
     val startupProgress: StateFlow<StartupProgress?> = ProxyServiceBridge.startupProgress
 
     fun start(subscriptionId: String? = null): Boolean {
-        val id = resolveStartSubscriptionId(subscriptionId) ?: return false
+        val id = prepareVpnStart(subscriptionId) ?: return false
         startValidated(id)
         return true
     }
 
     fun restart(subscriptionId: String? = null): Boolean {
-        val id = resolveStartSubscriptionId(subscriptionId) ?: return false
+        val id = prepareVpnStart(subscriptionId) ?: return false
         restartValidated(id)
         return true
     }
 
-    /** [id] 已过 [resolveStartSubscriptionId]，别再校验一次 —— 那是一次主线程磁盘 stat。 */
+    /** [id] 已通过订阅和 VPN 校验，别再做一次主线程磁盘 stat。 */
     private fun startValidated(id: String) {
         val intent = buildServiceIntent(MishkaTunService.ACTION_START).apply {
             putExtra(EXTRA_SUBSCRIPTION_ID, id)
@@ -223,15 +223,26 @@ class ProxyServiceController(private val context: Context) {
         restartWhenReady(uuid)
     }
 
+    // 后台与系统恢复入口没有 Activity，不能自行弹出授权框。
+    internal fun prepareVpnStart(subscriptionId: String?): String? {
+        val id = resolveStartSubscriptionId(subscriptionId) ?: return null
+        if (hasVpnPermission()) return id
+        rejectStart(context.getString(R.string.error_vpn_permission_required))
+        return null
+    }
+
+    private fun resolveStartSubscriptionId(subscriptionId: String? = null): String? {
+        startableSubscriptionId(subscriptionId)?.let { return it }
+        rejectStart(context.getString(R.string.error_no_active_profile))
+        return null
+    }
+
     /**
-     * 启动前的订阅校验统一入口。校验失败时 toast、emit Bridge.Error，并在代理仍 Running 时
+     * 校验失败时 toast、emit Bridge.Error，并在代理仍 Running 时
      * 同步发 STOP 让状态自洽。这里直接 toast 是为了覆盖 Tile / 通知这类没有 HomeViewModel
      * 在场的入口；`errorNotified` 让 UI 层跳过同一条消息，避免前台时弹两次。
      */
-    fun resolveStartSubscriptionId(subscriptionId: String? = null): String? {
-        startableSubscriptionId(subscriptionId)?.let { return it }
-
-        val msg = noActiveProfileMessage()
+    private fun rejectStart(msg: String) {
         showToast(msg, long = true)
         val wasRunning = ProxyServiceBridge.state.value.state == ProxyState.Running
         ProxyServiceBridge.updateState(
@@ -244,9 +255,8 @@ class ProxyServiceController(private val context: Context) {
         if (wasRunning) {
             stop()
         }
-        // 防止 Boot/升级路径在订阅缺失下被 BootReceiver 反复触发
+        // 防止 Boot/升级路径在订阅或授权缺失时被 BootReceiver 反复触发
         storage.putString(StorageKeys.SERVICE_WAS_RUNNING, "false")
-        return null
     }
 
     /** 是否还有可启动的 active 订阅。无副作用，供「删光后该停还是该重启」这类决策使用。 */
@@ -258,9 +268,6 @@ class ProxyServiceController(private val context: Context) {
             ?: return null
         return effective.takeIf { ProfileFileOps.hasValidConfig(context, it) }
     }
-
-    private fun noActiveProfileMessage(): String =
-        context.getString(R.string.error_no_active_profile)
 
     private fun buildServiceIntent(action: String): Intent =
         Intent(context, MishkaTunService::class.java).setAction(action)
@@ -278,6 +285,7 @@ class ProxyServiceController(private val context: Context) {
         vpnPermissionLauncher?.launch(intent)
     }
 
+    // 设备重启后即使授权仍有效，也要调用 prepare 让系统重新选中本应用，否则 establish 会返回 null。
     fun hasVpnPermission(): Boolean = VpnService.prepare(context) == null
 
     fun verifyAndSyncState() {
@@ -313,11 +321,12 @@ class ProxyServiceController(private val context: Context) {
      */
     private fun launchAutoConnect() {
         val id = startableSubscriptionId() ?: return
-        if (!hasVpnPermission()) {
-            requestVpnPermission()
-            return
+        val permissionIntent = VpnService.prepare(context)
+        if (permissionIntent == null) {
+            startValidated(id)
+        } else {
+            vpnPermissionLauncher?.launch(permissionIntent)
         }
-        start(id)
     }
 
     companion object {

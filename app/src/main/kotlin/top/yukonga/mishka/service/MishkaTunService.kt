@@ -107,7 +107,7 @@ class MishkaTunService : VpnService() {
                     when (command.action) {
                         ACTION_START, ACTION_RESTART -> {
                             if (command.action == ACTION_RESTART) stopSession()
-                            val id = controller.resolveStartSubscriptionId(command.subscriptionId)
+                            val id = controller.prepareVpnStart(command.subscriptionId)
                             if (id == null) stopSelfResult(command.startId) else startProxy(id, command.startId)
                         }
 

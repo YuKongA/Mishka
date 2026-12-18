@@ -58,6 +58,7 @@
 
     <!-- Service Errors -->
     <string name="error_vpn_denied">VPN permission denied</string>
+    <string name="error_vpn_permission_required">Open Mishka and tap Start to grant VPN permission.</string>
     <string name="error_vpn_no_selected_apps">Select at least one installed app other than Mishka before starting VPN.</string>
     <string name="error_generic_start_failed">Start failed: %1$s</string>
     <string name="error_foreground_failed">Failed to start foreground service: %1$s</string>
