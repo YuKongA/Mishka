@@ -21,6 +21,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -98,6 +99,7 @@ class ProxyViewModel(
     // mihomo 重启切 client 时取消旧的 loadProxies 协程，防止其 HTTP 响应已读完但 UI 写回
     // 晚于新 client 的写入，把刚切走的旧订阅代理组覆盖回来
     private var loadJob: Job? = null
+    private var proxyRefreshId = 0L
 
     private var delayScope: CoroutineScope? = null
     private val groupTestJobs = mutableMapOf<String, Job>()
@@ -129,6 +131,7 @@ class ProxyViewModel(
     fun setRepository(repo: MihomoRepository?) {
         if (repository === repo) return
         loadJob?.cancel()
+        proxyRefreshId++
         repository = repo
         groupTestJobs.clear()
         delayScope?.cancel()
@@ -153,22 +156,33 @@ class ProxyViewModel(
         _uiState.value = _uiState.value.copy(error = "")
 
         loadJob?.cancel()
+        val requestId = ++proxyRefreshId
         loadJob = viewModelScope.launch {
-            fetchAndApplyProxies(repo, reportError = true)
+            fetchAndApplyProxies(repo, reportError = true, requestId = requestId)
         }
     }
 
     /** 仅在存在自动选择组（URLTest / Fallback）且无活跃请求时静默同步最新出口与延迟。 */
     fun refreshAutoGroups() {
         val repo = repository ?: return
-        if (loadJob?.isActive == true || _uiState.value.testingGroups.isNotEmpty()) return
+        if (_uiState.value.testingGroups.isNotEmpty()) return
         if (_uiState.value.groups.none { !it.isSelector && it.isSelectable }) return
+        refreshProxiesIfIdle(repo)
+    }
+
+    private fun refreshProxiesIfIdle(repo: MihomoRepository) {
+        if (loadJob?.isActive == true) return
+        val requestId = ++proxyRefreshId
         loadJob = viewModelScope.launch {
-            fetchAndApplyProxies(repo, reportError = false)
+            fetchAndApplyProxies(repo, reportError = false, requestId = requestId)
         }
     }
 
-    private suspend fun fetchAndApplyProxies(repo: MihomoRepository, reportError: Boolean) = coroutineScope {
+    private suspend fun fetchAndApplyProxies(
+        repo: MihomoRepository,
+        reportError: Boolean,
+        requestId: Long,
+    ) = coroutineScope {
         // 四个请求彼此无依赖，串行会把切 Tab 的刷新延迟叠成四个 RTT
         val groupsDeferred = async { repo.getGroups() }
         val proxiesDeferred = async { repo.getProxies() }
@@ -178,9 +192,8 @@ class ProxyViewModel(
         val proxiesResult = proxiesDeferred.await()
         val providersResult = providersDeferred.await()
         val mode = configDeferred.await().getOrNull()?.mode?.lowercase().orEmpty()
-        // 协程被 cancel 后 HTTP 响应仍可能已读完，二次校验 repo identity 防止把旧 client
-        // 的结果写到当前 repo 已切换后的 UI
-        if (repository !== repo) return@coroutineScope
+        ensureActive()
+        if (repository !== repo || requestId != proxyRefreshId) return@coroutineScope
 
         groupsResult.onSuccess { groupsResponse ->
             // /proxies 只含 runtime 节点（proxies: 段 + 代理组），proxy-provider 节点
@@ -196,6 +209,7 @@ class ProxyViewModel(
                     }
                 }
             }
+            if (repository !== repo || requestId != proxyRefreshId) return@onSuccess
             providerProbes = providerOf
 
             val globalGroup = groupsResponse.proxies.firstOrNull { it.name == GLOBAL_GROUP }
@@ -237,10 +251,12 @@ class ProxyViewModel(
                     )
                 }
                 .toPersistentList()
-            _uiState.value = _uiState.value.copy(groups = groups, mode = mode)
+            if (repository === repo && requestId == proxyRefreshId) {
+                _uiState.value = _uiState.value.copy(groups = groups, mode = mode)
+            }
         }.onFailure {
             if (it is CancellationException) throw it
-            if (reportError) {
+            if (reportError && repository === repo && requestId == proxyRefreshId) {
                 // 只存原因，前缀文案由渲染方本地化；describe 兜住 Ktor 无参异常的 null message
                 Log.w(TAG, "loadProxies failed", it)
                 _uiState.value = _uiState.value.copy(error = it.describe())
@@ -301,9 +317,7 @@ class ProxyViewModel(
                 while (isActive) {
                     delay(GROUP_TEST_POLL_INTERVAL_MS)
                     if (repository !== repo) break
-                    if (loadJob?.isActive != true) {
-                        fetchAndApplyProxies(repo, reportError = false)
-                    }
+                    refreshProxiesIfIdle(repo)
                 }
             }
             try {
@@ -311,7 +325,6 @@ class ProxyViewModel(
                 pollJob.cancel()
                 if (repository === repo) loadProxies()
             } catch (e: CancellationException) {
-                if (repository === repo) loadProxies()
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Group health check failed", e)
@@ -319,19 +332,23 @@ class ProxyViewModel(
                 pollJob.cancel()
                 if (groupTestJobs[group] === job) {
                     groupTestJobs.remove(group)
-                }
-                if (repository === repo) {
-                    _uiState.value = _uiState.value.copy(
-                        testingGroups = (_uiState.value.testingGroups - group).toPersistentSet(),
-                    )
+                    if (repository === repo) {
+                        _uiState.value = _uiState.value.copy(
+                            testingGroups = (_uiState.value.testingGroups - group).toPersistentSet(),
+                        )
+                    }
                 }
             }
         }
-        groupTestJobs[group] = job
+        if (group in _uiState.value.testingGroups) groupTestJobs[group] = job
     }
 
     fun cancelGroupDelayTest(group: String) {
-        groupTestJobs.remove(group)?.cancel()
+        if (groupTestJobs[group] == null) return
+        groupTestJobs[group]?.cancel()
+        _uiState.value = _uiState.value.copy(
+            testingGroups = (_uiState.value.testingGroups - group).toPersistentSet(),
+        )
     }
 
     fun testNodeDelay(groupName: String, nodeName: String) {

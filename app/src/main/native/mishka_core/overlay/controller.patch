@@ -32,14 +32,13 @@
  	delay, err := proxy.URLTest(ctx, url, expectedStatus)
 --- a/hub/route/groups.go
 +++ b/hub/route/groups.go
-@@ -5,0 +6,2 @@
-+	"mishka_core/embedctx"
+@@ -5,0 +6 @@
 +	"sync"
-@@ -26,0 +29,3 @@
+@@ -26,0 +28,3 @@
 +		if embedMode {
 +			r.Get("/healthcheck", healthCheckGroup)
 +		}
-@@ -94,0 +100,33 @@
+@@ -94,0 +99,21 @@
 +
 +func healthCheckGroup(w http.ResponseWriter, r *http.Request) {
 +	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
@@ -50,27 +49,15 @@
 +		return
 +	}
 +
-+	// 手动与自动检查共享 provider 的并发上限、每节点超时和结果历史；
-+	// 请求取消时立刻返回，不阻塞 HTTP 处理或会话关闭。
-+	release, admitted := embedctx.Enter()
-+	if !admitted {
-+		return
++	ctx := r.Context()
++	var checks sync.WaitGroup
++	for _, provider := range group.Providers() {
++		provider := provider
++		checks.Go(func() { provider.HealthCheckContext(ctx) })
 +	}
-+	done := make(chan struct{})
-+	go func() {
-+		defer release()
-+		defer close(done)
-+		var checks sync.WaitGroup
-+		for _, provider := range group.Providers() {
-+			checks.Go(provider.HealthCheck)
-+		}
-+		checks.Wait()
-+	}()
-+	select {
-+	case <-done:
++	checks.Wait()
++	if ctx.Err() == nil {
 +		render.NoContent(w, r)
-+	case <-r.Context().Done():
-+		return
 +	}
 +}
 --- a/adapter/outboundgroup/parser.go
@@ -89,18 +76,22 @@
 @@ -167,2 +167,0 @@
 -	var satisfied bool
 -
-@@ -189,5 +187,0 @@
+@@ -169,0 +169,3 @@
++		if err != nil && ctx.Err() == context.Canceled {
++			return
++		}
+@@ -189,5 +190,0 @@
 -		if !satisfied {
 -			record.Delay = 0
 -			alive = false
 -		}
 -
-@@ -198,0 +193,4 @@
+@@ -198,0 +196,4 @@
 +		embedctx.BumpProxyHealthRevision()
 +		if err == nil {
 +			embedctx.NotifyProxyHealthChanged(url)
 +		}
-@@ -276 +274,3 @@
+@@ -276 +277,3 @@
 -	satisfied = resp != nil && (expectedStatus == nil || expectedStatus.Check(uint16(resp.StatusCode)))
 +	if expectedStatus != nil && !expectedStatus.Check(uint16(resp.StatusCode)) {
 +		return 0, fmt.Errorf("unexpected HTTP status: %d", resp.StatusCode)

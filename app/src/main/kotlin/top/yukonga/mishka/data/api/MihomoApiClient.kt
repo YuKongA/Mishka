@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.timeout
@@ -119,9 +120,9 @@ class MihomoApiClient(
     suspend fun healthCheckGroup(name: String) {
         val response = client.get("$baseUrl/group/${pathSegment(name)}/healthcheck") {
             timeout {
-                // provider 分批拨测，每个节点由内核单独计时；客户端仍保留有界总超时防止永久挂起。
-                requestTimeoutMillis = GROUP_HEALTHCHECK_TIMEOUT_MS
-                socketTimeoutMillis = GROUP_HEALTHCHECK_TIMEOUT_MS
+                // provider 分批拨测，每个节点由内核单独计时；点击取消或断开会话时终止请求。
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
             }
         }
         ensureSuccess(response, "group health check '$name'")
@@ -281,7 +282,6 @@ class MihomoApiClient(
 
     private companion object {
         const val MAX_CONCURRENT_REQUESTS = 64
-        const val GROUP_HEALTHCHECK_TIMEOUT_MS = 120_000L
     }
 }
 
