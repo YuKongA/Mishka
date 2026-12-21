@@ -2,8 +2,8 @@ package top.yukonga.mishka.data.api
 
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.timeout
@@ -25,6 +25,7 @@ import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
+import okhttp3.Dispatcher
 import top.yukonga.mishka.domain.model.ConnectionsResponse
 import top.yukonga.mishka.domain.model.DelayResult
 import top.yukonga.mishka.domain.model.DnsQueryResponse
@@ -46,7 +47,19 @@ class MihomoApiClient(
         coerceInputValues = true
     }
 
-    private val client = HttpClient {
+    private val client = HttpClient(OkHttp) {
+        engine {
+            config {
+                // OkHttp 默认 maxRequestsPerHost = 5；所有请求都发向 127.0.0.1:9090，
+                // 并发测速会占满队列并饿死切节点与列表刷新请求。
+                dispatcher(
+                    Dispatcher().apply {
+                        maxRequests = MAX_CONCURRENT_REQUESTS
+                        maxRequestsPerHost = MAX_CONCURRENT_REQUESTS
+                    },
+                )
+            }
+        }
         install(ContentNegotiation) {
             json(json)
         }
@@ -106,9 +119,9 @@ class MihomoApiClient(
     suspend fun healthCheckGroup(name: String) {
         val response = client.get("$baseUrl/group/${pathSegment(name)}/healthcheck") {
             timeout {
-                // provider 分批拨测，每个节点由内核单独计时。
-                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                // provider 分批拨测，每个节点由内核单独计时；客户端仍保留有界总超时防止永久挂起。
+                requestTimeoutMillis = GROUP_HEALTHCHECK_TIMEOUT_MS
+                socketTimeoutMillis = GROUP_HEALTHCHECK_TIMEOUT_MS
             }
         }
         ensureSuccess(response, "group health check '$name'")
@@ -264,6 +277,11 @@ class MihomoApiClient(
         } else {
             "$wsBase$path"
         }
+    }
+
+    private companion object {
+        const val MAX_CONCURRENT_REQUESTS = 64
+        const val GROUP_HEALTHCHECK_TIMEOUT_MS = 120_000L
     }
 }
 

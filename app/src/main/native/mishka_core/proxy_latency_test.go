@@ -397,3 +397,148 @@ func TestProxyDelayReportsUnexpectedStatusAndDeadlineSeparately(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupHealthCheckRefreshesURLTestSelectionImmediately(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer slow.Close()
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+		if err := rw.Flush(); err != nil {
+			return
+		}
+		if _, err := http.ReadRequest(rw.Reader); err != nil {
+			return
+		}
+		_, _ = conn.Write([]byte("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"))
+	}))
+	defer fast.Close()
+	embedctx.Set(ctx)
+	cfg := parseRuntimeConfig(t, []byte(fmt.Sprintf(`unified-delay: false
+proxy-providers:
+  nodes:
+    type: inline
+    health-check: {enable: false, url: %q}
+    payload:
+      - {name: Broken, type: http, server: 127.0.0.1, port: %d}
+      - {name: Healthy, type: http, server: 127.0.0.1, port: %d}
+proxy-groups:
+  - {name: Auto, type: url-test, use: [nodes], url: %q, expected-status: 204}
+rules: ['MATCH,Auto']
+`, fast.URL+"/health", slow.Listener.Addr().(*net.TCPAddr).Port, fast.Listener.Addr().(*net.TCPAddr).Port, fast.URL+"/health")), "")
+	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+	defer s.stop()
+	if err := s.applyConfig(cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	route.SetEmbedMode(true)
+	handler := route.EmbeddedHandler("test", route.Cors{})
+
+	readNow := func() string {
+		req := mihomoHTTPTest.NewRequestWithContext(ctx, "GET", "/group/Auto", nil)
+		req.Header.Set("Authorization", "Bearer test")
+		rec := mihomoHTTPTest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /group/Auto returned HTTP %d", rec.Code)
+		}
+		var group struct{ Now string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &group); err != nil {
+			t.Fatal(err)
+		}
+		return group.Now
+	}
+
+	// 先读取一次以填满 URLTest 10s 的 fastSingle 缓存。
+	if got := readNow(); got != "Broken" {
+		t.Fatalf("initial cached now = %q, want Broken", got)
+	}
+
+	probe := mihomoHTTPTest.NewRequestWithContext(ctx, "GET", "/group/Auto/healthcheck", nil)
+	probe.Header.Set("Authorization", "Bearer test")
+	rec := mihomoHTTPTest.NewRecorder()
+	handler.ServeHTTP(rec, probe)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("group healthcheck returned HTTP %d", rec.Code)
+	}
+
+	// 测速完成后无需等待 10s 缓存过期，立即切换到 Healthy。
+	if got := readNow(); got != "Healthy" {
+		t.Fatalf("now after healthcheck = %q, want Healthy", got)
+	}
+}
+
+func TestGroupHealthCheckReturnsOnRequestCancel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusNoContent)
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() { close(release); origin.Close() }()
+	embedctx.Set(ctx)
+	cfg := parseRuntimeConfig(t, []byte(fmt.Sprintf(`unified-delay: false
+proxies: [{name: local, type: direct}]
+proxy-groups:
+  - {name: Probe, type: select, proxies: [DIRECT], url: %q}
+rules: ['MATCH,DIRECT']
+`, origin.URL)), "")
+	s := &vpnSession{ctx: ctx, cancel: cancel, started: true, cfg: cfg}
+	defer s.stop()
+	if err := s.applyConfig(cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	route.SetEmbedMode(true)
+	handler := route.EmbeddedHandler("test", route.Cors{})
+
+	reqCtx, reqCancel := context.WithCancel(ctx)
+	defer reqCancel()
+	probe := mihomoHTTPTest.NewRequestWithContext(reqCtx, "GET", "/group/Probe/healthcheck", nil)
+	probe.Header.Set("Authorization", "Bearer test")
+	rec := mihomoHTTPTest.NewRecorder()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		handler.ServeHTTP(rec, probe)
+	}()
+
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("probe did not start")
+	}
+	reqCancel()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("healthcheck handler did not return promptly after request cancel")
+	}
+}

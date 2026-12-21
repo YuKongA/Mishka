@@ -39,6 +39,9 @@
 +		} else if len(option.filters) != 0 {
 +			splitAndAddFiltersToExtra(filter, option)
 +		}
+@@ -132 +137 @@
+-		b.SetLimit(10)
++		b.SetLimit(32)
 @@ -190,6 +195,7 @@
  
  func (hc *HealthCheck) close() {

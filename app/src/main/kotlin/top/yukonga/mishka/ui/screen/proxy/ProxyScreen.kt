@@ -71,6 +71,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -179,6 +181,7 @@ fun ProxyScreen(
         onTestNodeDelay = { groupName, nodeName -> viewModel?.testNodeDelay(groupName, nodeName) },
         onSelectProxy = { groupName, proxyName -> viewModel?.selectProxy(groupName, proxyName) },
         onTestGroupDelay = { groupName -> viewModel?.testGroupDelay(groupName) },
+        onCancelGroupDelay = { groupName -> viewModel?.cancelGroupDelayTest(groupName) },
         onUnfixProxy = { groupName -> viewModel?.unfixProxy(groupName) },
         onUpdateSortOption = { viewModel?.updateSortOption(it) },
         onUpdateSingleColumn = { viewModel?.updateSingleColumn(it) },
@@ -197,6 +200,7 @@ private fun ProxyScreenContent(
     onTestNodeDelay: (String, String) -> Unit = { _, _ -> },
     onSelectProxy: (String, String) -> Unit = { _, _ -> },
     onTestGroupDelay: (String) -> Unit = {},
+    onCancelGroupDelay: (String) -> Unit = {},
     onUnfixProxy: (String) -> Unit = {},
     onUpdateSortOption: (Int) -> Unit = {},
     onUpdateSingleColumn: (Boolean) -> Unit = {},
@@ -476,9 +480,10 @@ private fun ProxyScreenContent(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
-                                                if (group.now.isNotEmpty()) {
+                                                val subtitle = formatGroupSubtitle(group)
+                                                if (subtitle.isNotEmpty()) {
                                                     Text(
-                                                        text = group.now,
+                                                        text = subtitle,
                                                         fontSize = 12.sp,
                                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                         maxLines = 1,
@@ -616,13 +621,7 @@ private fun ProxyScreenContent(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
-                                                    val subtitle = buildString {
-                                                        if (selectedGroup.type.isNotEmpty()) append(selectedGroup.type)
-                                                        if (selectedGroup.now.isNotEmpty()) {
-                                                            if (isNotEmpty()) append(" · ")
-                                                            append(selectedGroup.now)
-                                                        }
-                                                    }
+                                                    val subtitle = formatGroupSubtitle(selectedGroup)
                                                     if (subtitle.isNotEmpty()) {
                                                         Text(
                                                             text = subtitle,
@@ -662,13 +661,25 @@ private fun ProxyScreenContent(
                                                     }
                                                     Spacer(Modifier.width(4.dp))
                                                 }
+                                                val cancelTestLabel = stringResource(R.string.proxy_cancel_test)
                                                 IconButton(
-                                                    onClick = { onTestGroupDelay(selectedGroup.name) },
-                                                    enabled = !isTestingGroup,
+                                                    onClick = {
+                                                        if (isTestingGroup) {
+                                                            onCancelGroupDelay(selectedGroup.name)
+                                                        } else {
+                                                            onTestGroupDelay(selectedGroup.name)
+                                                        }
+                                                    },
                                                     modifier = Modifier.size(32.dp),
                                                 ) {
                                                     if (isTestingGroup) {
-                                                        CircularProgressIndicator(size = 16.dp, strokeWidth = 2.dp)
+                                                        CircularProgressIndicator(
+                                                            size = 16.dp,
+                                                            strokeWidth = 2.dp,
+                                                            modifier = Modifier.semantics {
+                                                                contentDescription = cancelTestLabel
+                                                            },
+                                                        )
                                                     } else {
                                                         Icon(
                                                             imageVector = AppSymbols.Refresh,
@@ -812,6 +823,7 @@ private fun ProxyScreenContent(
                                         expandProgress = groupProgress,
                                         isTesting = group.name in uiState.testingGroups,
                                         onTestDelay = { onTestGroupDelay(group.name) },
+                                        onCancelDelay = { onCancelGroupDelay(group.name) },
                                         onUnfix = { onUnfixProxy(group.name) },
                                         onToggle = { toggleGroup(group.name) },
                                     )
@@ -996,6 +1008,7 @@ private fun ProxyGroupHeader(
     expandProgress: FloatState? = null,
     isTesting: Boolean,
     onTestDelay: () -> Unit,
+    onCancelDelay: () -> Unit,
     onUnfix: () -> Unit,
     onToggle: () -> Unit,
 ) {
@@ -1043,9 +1056,10 @@ private fun ProxyGroupHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (group.now.isNotEmpty()) {
+            val subtitle = formatGroupSubtitle(group)
+            if (subtitle.isNotEmpty()) {
                 Text(
-                    text = group.now,
+                    text = subtitle,
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1,
@@ -1085,15 +1099,18 @@ private fun ProxyGroupHeader(
             }
         }
         Spacer(Modifier.width(8.dp))
+        val cancelTestLabel = stringResource(R.string.proxy_cancel_test)
         IconButton(
-            onClick = onTestDelay,
-            enabled = !isTesting,
+            onClick = if (isTesting) onCancelDelay else onTestDelay,
             modifier = Modifier.size(24.dp),
         ) {
             if (isTesting) {
                 CircularProgressIndicator(
                     size = 14.dp,
                     strokeWidth = 2.dp,
+                    modifier = Modifier.semantics {
+                        contentDescription = cancelTestLabel
+                    },
                 )
             } else {
                 Icon(
@@ -1257,6 +1274,14 @@ private fun ProxyNodeRow(
                 second?.placeRelative(secondX, secondY + topPadding)
             }
         }
+    }
+}
+
+private fun formatGroupSubtitle(group: ProxyGroupUi): String = buildString {
+    if (group.type.isNotEmpty()) append(group.type)
+    if (group.now.isNotEmpty()) {
+        if (isNotEmpty()) append(" · ")
+        append(group.now)
     }
 }
 
