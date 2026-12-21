@@ -19,9 +19,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.yukonga.mishka.data.database.SelectionDao
 import top.yukonga.mishka.data.database.SelectionEntity
@@ -95,8 +99,10 @@ class ProxyViewModel(
     // mihomo 重启切 client 时取消旧的 loadProxies 协程，防止其 HTTP 响应已读完但 UI 写回
     // 晚于新 client 的写入，把刚切走的旧订阅代理组覆盖回来
     private var loadJob: Job? = null
+    private var proxyRefreshId = 0L
 
     private var delayScope: CoroutineScope? = null
+    private val groupTestJobs = mutableMapOf<String, Job>()
 
     private data class ProviderProbe(val name: String, val testUrl: String, val expectedStatus: String)
     private var providerProbes: Map<String, ProviderProbe> = emptyMap()
@@ -125,7 +131,9 @@ class ProxyViewModel(
     fun setRepository(repo: MihomoRepository?) {
         if (repository === repo) return
         loadJob?.cancel()
+        proxyRefreshId++
         repository = repo
+        groupTestJobs.clear()
         delayScope?.cancel()
         delayScope = repo?.let {
             CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
@@ -148,77 +156,107 @@ class ProxyViewModel(
         _uiState.value = _uiState.value.copy(error = "")
 
         loadJob?.cancel()
+        val requestId = ++proxyRefreshId
         loadJob = viewModelScope.launch {
-            // 四个请求彼此无依赖，串行会把切 Tab 的刷新延迟叠成四个 RTT
-            val groupsDeferred = async { repo.getGroups() }
-            val proxiesDeferred = async { repo.getProxies() }
-            val providersDeferred = async { repo.getProviders() }
-            val configDeferred = async { repo.getConfig() }
-            val groupsResult = groupsDeferred.await()
-            val proxiesResult = proxiesDeferred.await()
-            val providersResult = providersDeferred.await()
-            val mode = configDeferred.await().getOrNull()?.mode?.lowercase().orEmpty()
-            // 协程被 cancel 后 HTTP 响应仍可能已读完，二次校验 repo identity 防止把旧 client
-            // 的结果写到当前 repo 已切换后的 UI
-            if (repository !== repo) return@launch
+            fetchAndApplyProxies(repo, reportError = true, requestId = requestId)
+        }
+    }
 
-            groupsResult.onSuccess { groupsResponse ->
-                // /proxies 只含 runtime 节点（proxies: 段 + 代理组），proxy-provider 节点
-                // 的类型与延迟 history 要从 /providers/proxies 合并（runtime 优先补缺）
-                val runtimeProxies = proxiesResult.getOrNull()?.proxies ?: emptyMap()
-                val allProxies = runtimeProxies.toMutableMap()
-                val providerOf = mutableMapOf<String, ProviderProbe>()
-                providersResult.getOrNull()?.providers?.forEach { (providerName, provider) ->
-                    val probe = ProviderProbe(providerName, provider.testUrl, provider.expectedStatus)
-                    provider.proxies.forEach { node ->
-                        if (allProxies.putIfAbsent(node.name, node) == null) {
-                            providerOf[node.name] = probe
-                        }
+    /** 仅在存在自动选择组（URLTest / Fallback）且无活跃请求时静默同步最新出口与延迟。 */
+    fun refreshAutoGroups() {
+        val repo = repository ?: return
+        if (_uiState.value.testingGroups.isNotEmpty()) return
+        if (_uiState.value.groups.none { !it.isSelector && it.isSelectable }) return
+        refreshProxiesIfIdle(repo)
+    }
+
+    private fun refreshProxiesIfIdle(repo: MihomoRepository) {
+        if (loadJob?.isActive == true) return
+        val requestId = ++proxyRefreshId
+        loadJob = viewModelScope.launch {
+            fetchAndApplyProxies(repo, reportError = false, requestId = requestId)
+        }
+    }
+
+    private suspend fun fetchAndApplyProxies(
+        repo: MihomoRepository,
+        reportError: Boolean,
+        requestId: Long,
+    ) = coroutineScope {
+        // 四个请求彼此无依赖，串行会把切 Tab 的刷新延迟叠成四个 RTT
+        val groupsDeferred = async { repo.getGroups() }
+        val proxiesDeferred = async { repo.getProxies() }
+        val providersDeferred = async { repo.getProviders() }
+        val configDeferred = async { repo.getConfig() }
+        val groupsResult = groupsDeferred.await()
+        val proxiesResult = proxiesDeferred.await()
+        val providersResult = providersDeferred.await()
+        val mode = configDeferred.await().getOrNull()?.mode?.lowercase().orEmpty()
+        ensureActive()
+        if (repository !== repo || requestId != proxyRefreshId) return@coroutineScope
+
+        groupsResult.onSuccess { groupsResponse ->
+            // /proxies 只含 runtime 节点（proxies: 段 + 代理组），proxy-provider 节点
+            // 的类型与延迟 history 要从 /providers/proxies 合并（runtime 优先补缺）
+            val runtimeProxies = proxiesResult.getOrNull()?.proxies ?: emptyMap()
+            val allProxies = runtimeProxies.toMutableMap()
+            val providerOf = mutableMapOf<String, ProviderProbe>()
+            providersResult.getOrNull()?.providers?.forEach { (providerName, provider) ->
+                val probe = ProviderProbe(providerName, provider.testUrl, provider.expectedStatus)
+                provider.proxies.forEach { node ->
+                    if (allProxies.putIfAbsent(node.name, node) == null) {
+                        providerOf[node.name] = probe
                     }
                 }
-                providerProbes = providerOf
+            }
+            if (repository !== repo || requestId != proxyRefreshId) return@onSuccess
+            providerProbes = providerOf
 
-                val globalGroup = groupsResponse.proxies.firstOrNull { it.name == GLOBAL_GROUP }
-                val orderMap = globalGroup?.all?.withIndex()?.associate { it.value to it.index } ?: emptyMap()
+            val globalGroup = groupsResponse.proxies.firstOrNull { it.name == GLOBAL_GROUP }
+            val orderMap = globalGroup?.all?.withIndex()?.associate { it.value to it.index } ?: emptyMap()
 
-                // 过滤 hidden 策略组；GLOBAL 同样遵循 hidden，但在全局模式下作为唯一生效出口强制保留
-                val orderedGroups = groupsResponse.proxies
-                    .filter { it.name != GLOBAL_GROUP && !it.hidden }
-                    .sortedBy { orderMap[it.name] ?: Int.MAX_VALUE }
-                val arrangedGroups = when {
-                    globalGroup == null || (globalGroup.hidden && mode != MODE_GLOBAL) -> orderedGroups
-                    mode == MODE_GLOBAL -> listOf(globalGroup) + orderedGroups
-                    else -> orderedGroups + globalGroup
-                }
+            // 过滤 hidden 策略组；GLOBAL 同样遵循 hidden，但在全局模式下作为唯一生效出口强制保留
+            val orderedGroups = groupsResponse.proxies
+                .filter { it.name != GLOBAL_GROUP && !it.hidden }
+                .sortedBy { orderMap[it.name] ?: Int.MAX_VALUE }
+            val arrangedGroups = when {
+                globalGroup == null || (globalGroup.hidden && mode != MODE_GLOBAL) -> orderedGroups
+                mode == MODE_GLOBAL -> listOf(globalGroup) + orderedGroups
+                else -> orderedGroups + globalGroup
+            }
 
-                val groups = arrangedGroups
-                    .map { node ->
-                        val delays = mutableMapOf<String, Int>()
-                        val nodeTypes = mutableMapOf<String, String>()
-                        node.all.forEach { proxyName ->
-                            val proxy = allProxies[proxyName]
-                            val resolved = resolveDelay(proxyName, node.testUrl, allProxies)
-                            if (resolved != null) delays[proxyName] = resolved
-                            if (proxy != null && proxy.type.isNotEmpty()) {
-                                nodeTypes[proxyName] = proxy.type
-                            }
+            val groups = arrangedGroups
+                .map { node ->
+                    val delays = mutableMapOf<String, Int>()
+                    val nodeTypes = mutableMapOf<String, String>()
+                    node.all.forEach { proxyName ->
+                        val proxy = allProxies[proxyName]
+                        val resolved = resolveDelay(proxyName, node.testUrl, allProxies)
+                        if (resolved != null) delays[proxyName] = resolved
+                        if (proxy != null && proxy.type.isNotEmpty()) {
+                            nodeTypes[proxyName] = proxy.type
                         }
-                        ProxyGroupUi(
-                            name = node.name,
-                            type = node.type,
-                            now = node.now,
-                            all = node.all.toPersistentList(),
-                            delays = delays.toPersistentMap(),
-                            nodeTypes = nodeTypes.toPersistentMap(),
-                            icon = node.icon,
-                            fixed = node.fixed,
-                            testUrl = node.testUrl,
-                            expectedStatus = node.expectedStatus,
-                        )
                     }
-                    .toPersistentList()
+                    ProxyGroupUi(
+                        name = node.name,
+                        type = node.type,
+                        now = node.now,
+                        all = node.all.toPersistentList(),
+                        delays = delays.toPersistentMap(),
+                        nodeTypes = nodeTypes.toPersistentMap(),
+                        icon = node.icon,
+                        fixed = node.fixed,
+                        testUrl = node.testUrl,
+                        expectedStatus = node.expectedStatus,
+                    )
+                }
+                .toPersistentList()
+            if (repository === repo && requestId == proxyRefreshId) {
                 _uiState.value = _uiState.value.copy(groups = groups, mode = mode)
-            }.onFailure {
+            }
+        }.onFailure {
+            if (it is CancellationException) throw it
+            if (reportError && repository === repo && requestId == proxyRefreshId) {
                 // 只存原因，前缀文案由渲染方本地化；describe 兜住 Ktor 无参异常的 null message
                 Log.w(TAG, "loadProxies failed", it)
                 _uiState.value = _uiState.value.copy(error = it.describe())
@@ -273,22 +311,44 @@ class ProxyViewModel(
             testingGroups = (_uiState.value.testingGroups + group).toPersistentSet(),
         )
 
-        scope.launch {
+        var job: Job? = null
+        job = scope.launch {
+            val pollJob = launch {
+                while (isActive) {
+                    delay(GROUP_TEST_POLL_INTERVAL_MS)
+                    if (repository !== repo) break
+                    refreshProxiesIfIdle(repo)
+                }
+            }
             try {
                 repo.healthCheckGroup(group).getOrThrow()
+                pollJob.cancel()
                 if (repository === repo) loadProxies()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Group health check failed", e)
             } finally {
-                if (repository === repo) {
-                    _uiState.value = _uiState.value.copy(
-                        testingGroups = (_uiState.value.testingGroups - group).toPersistentSet(),
-                    )
+                pollJob.cancel()
+                if (groupTestJobs[group] === job) {
+                    groupTestJobs.remove(group)
+                    if (repository === repo) {
+                        _uiState.value = _uiState.value.copy(
+                            testingGroups = (_uiState.value.testingGroups - group).toPersistentSet(),
+                        )
+                    }
                 }
             }
         }
+        if (group in _uiState.value.testingGroups) groupTestJobs[group] = job
+    }
+
+    fun cancelGroupDelayTest(group: String) {
+        if (groupTestJobs[group] == null) return
+        groupTestJobs[group]?.cancel()
+        _uiState.value = _uiState.value.copy(
+            testingGroups = (_uiState.value.testingGroups - group).toPersistentSet(),
+        )
     }
 
     fun testNodeDelay(groupName: String, nodeName: String) {
@@ -358,10 +418,19 @@ class ProxyViewModel(
         const val MODE_GLOBAL = "global"
         const val MODE_DIRECT = "direct"
         private const val DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
+        private const val GROUP_TEST_POLL_INTERVAL_MS = 1_000L
         private const val TAG = "ProxyViewModel"
     }
 
-    /** 子组沿 now 取当前出口；步数上限防配置环。 */
+    private fun readOwnDelay(proxy: ProxyNode, name: String, testUrl: String): Int? {
+        val delay = proxy.extra[testUrl]?.history?.lastOrNull()?.delay
+            ?: providerProbes[name]?.let { proxy.extra[it.testUrl] }?.history?.lastOrNull()?.delay
+            ?: proxy.history.lastOrNull()?.delay
+            ?: return null
+        return if (delay > 0) delay else DelayResult.FAILED
+    }
+
+    /** 子组沿 now 取当前出口；叶子尚无记录时回退到子组自身测速历史，步数上限防配置环。 */
     private fun resolveDelay(name: String, groupTestUrl: String, allProxies: Map<String, ProxyNode>): Int? {
         var current = name
         var testUrl = groupTestUrl
@@ -373,12 +442,11 @@ class ProxyViewModel(
                 current = proxy.now
                 continue
             }
-            val delay = proxy.extra[testUrl]?.history?.lastOrNull()?.delay
-                ?: providerProbes[current]?.let { proxy.extra[it.testUrl] }?.history?.lastOrNull()?.delay
-                ?: proxy.history.lastOrNull()?.delay
-                ?: return null
-            return if (delay > 0) delay else DelayResult.FAILED
+            val leafDelay = readOwnDelay(proxy, current, testUrl)
+            if (leafDelay != null) return leafDelay
+            break
         }
-        return null
+        val origin = allProxies[name] ?: return null
+        return if (origin.now.isNotEmpty()) readOwnDelay(origin, name, groupTestUrl) else null
     }
 }

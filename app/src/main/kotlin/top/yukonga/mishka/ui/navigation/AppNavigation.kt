@@ -48,7 +48,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -262,10 +265,18 @@ fun AppNavigation(
         }
     }
 
-    LaunchedEffect(mainPagerState.pagerState.currentPage) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(mainPagerState.pagerState.currentPage, proxyViewModel, lifecycleOwner) {
         mainPagerState.syncPage()
-        // 切到代理 Tab 时刷新 mihomo 缓存的 history.delay；URL-Test 组的周期测试结果靠这里同步到 UI
-        if (mainPagerState.pagerState.currentPage == 1) proxyViewModel?.loadProxies()
+        if (mainPagerState.pagerState.currentPage != 1 || proxyViewModel == null) return@LaunchedEffect
+        // 切到代理 Tab 时立即刷新；停留在前台期间周期同步 URL-Test / Fallback 的自动切换结果。
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            proxyViewModel.loadProxies()
+            while (true) {
+                delay(10_000L)
+                proxyViewModel.refreshAutoGroups()
+            }
+        }
     }
 
 

@@ -38,7 +38,7 @@
 +		if embedMode {
 +			r.Get("/healthcheck", healthCheckGroup)
 +		}
-@@ -94,0 +99,18 @@
+@@ -94,0 +99,21 @@
 +
 +func healthCheckGroup(w http.ResponseWriter, r *http.Request) {
 +	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
@@ -49,13 +49,16 @@
 +		return
 +	}
 +
-+	// 手动与自动检查共享 provider 的并发上限、每节点超时和结果历史。
++	ctx := r.Context()
 +	var checks sync.WaitGroup
 +	for _, provider := range group.Providers() {
-+		checks.Go(provider.HealthCheck)
++		provider := provider
++		checks.Go(func() { provider.HealthCheckContext(ctx) })
 +	}
 +	checks.Wait()
-+	render.NoContent(w, r)
++	if ctx.Err() == nil {
++		render.NoContent(w, r)
++	}
 +}
 --- a/adapter/outboundgroup/parser.go
 +++ b/adapter/outboundgroup/parser.go
@@ -73,17 +76,22 @@
 @@ -167,2 +167,0 @@
 -	var satisfied bool
 -
-@@ -189,5 +187,0 @@
+@@ -169,0 +169,3 @@
++		if err != nil && ctx.Err() == context.Canceled {
++			return
++		}
+@@ -189,5 +190,0 @@
 -		if !satisfied {
 -			record.Delay = 0
 -			alive = false
 -		}
 -
-@@ -198,0 +193,3 @@
+@@ -198,0 +196,4 @@
++		embedctx.BumpProxyHealthRevision()
 +		if err == nil {
 +			embedctx.NotifyProxyHealthChanged(url)
 +		}
-@@ -276 +273,3 @@
+@@ -276 +277,3 @@
 -	satisfied = resp != nil && (expectedStatus == nil || expectedStatus.Check(uint16(resp.StatusCode)))
 +	if expectedStatus != nil && !expectedStatus.Check(uint16(resp.StatusCode)) {
 +		return 0, fmt.Errorf("unexpected HTTP status: %d", resp.StatusCode)
@@ -237,19 +245,24 @@
 @@ -6,0 +7,2 @@
 +	"mishka_core/embedctx"
 +	"sync"
-@@ -27,0 +30 @@
+@@ -27,0 +30,2 @@
 +	fastMu         sync.Mutex
-@@ -51,0 +55,2 @@
++	fastRev        uint64
+@@ -51,0 +56,2 @@
 +	u.fastMu.Lock()
 +	defer u.fastMu.Unlock()
-@@ -103,0 +109,6 @@
+@@ -103,0 +110,10 @@
 +	u.fastMu.Lock()
 +	defer u.fastMu.Unlock()
 +	return u.fastLocked(touch)
 +}
 +
 +func (u *URLTest) fastLocked(touch bool) C.Proxy {
-@@ -150,0 +162,44 @@
++	if rev := embedctx.ProxyHealthRevision(); rev != u.fastRev {
++		u.fastSingle.Reset()
++		u.fastRev = rev
++	}
+@@ -150,0 +167,44 @@
 +// AwaitStartupSelection refreshes a cached untested choice when a candidate becomes usable.
 +func (u *URLTest) AwaitStartupSelection(ctx context.Context) C.Proxy {
 +	for _, provider := range u.Providers() {

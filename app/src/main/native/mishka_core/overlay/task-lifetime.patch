@@ -1,74 +1,173 @@
 --- a/adapter/provider/healthcheck.go
 +++ b/adapter/provider/healthcheck.go
-@@ -2,6 +2,7 @@
- 
- import (
- 	"context"
+@@ -4,0 +5 @@
 +	"mishka_core/embedctx"
- 	"strings"
- 	"sync"
- 	"time"
-@@ -27,6 +28,7 @@
- }
- 
- type HealthCheck struct {
+@@ -10 +10,0 @@
+-	"github.com/metacubex/mihomo/common/singledo"
+@@ -29,0 +30 @@
 +	workers        sync.WaitGroup
- 	ctx            context.Context
- 	ctxCancel      context.CancelFunc
- 	url            string
-@@ -43,7 +45,8 @@
- 
- func (hc *HealthCheck) process() {
- 	ticker := time.NewTicker(hc.interval)
+@@ -40 +40,0 @@
+-	singleDo       *singledo.Single[struct{}]
+@@ -41,0 +42,2 @@
++	running        *healthCheckRun
++	checkedAt      time.Time
+@@ -43,0 +46,6 @@
++type healthCheckRun struct {
++	done    chan struct{}
++	cancel  context.CancelFunc
++	waiters int
++}
++
+@@ -46 +54,2 @@
 -	go hc.check()
 +	hc.workers.Add(1)
 +	go func() { defer hc.workers.Done(); hc.check() }()
- 	for {
- 		select {
- 		case <-ticker.C:
-@@ -88,5 +90,7 @@
+@@ -64,0 +74 @@
++	hc.mu.Lock()
+@@ -65,0 +76 @@
++	hc.mu.Unlock()
+@@ -88,4 +99,6 @@
 -	if _, ok := hc.extra[url]; ok {
 -		// provider default health check does not set filter
 -		if url != hc.url && len(filter) != 0 {
 -			splitAndAddFiltersToExtra(filter, hc.extra[url])
--		}
 +	if option, ok := hc.extra[url]; ok {
 +		// 空过滤器表示全量节点，与其他组的过滤器合并后仍是全量。
 +		if strings.TrimSpace(filter) == "" {
 +			option.filters = nil
 +		} else if len(option.filters) != 0 {
 +			splitAndAddFiltersToExtra(filter, option)
+@@ -124,3 +137,2 @@
+-	if len(hc.proxies) == 0 {
+-		return
+-	}
++	hc.checkContext(hc.ctx)
++}
+@@ -128,5 +140,26 @@
+-	_, _, _ = hc.singleDo.Do(func() (struct{}, error) {
+-		id := utils.NewUUIDV4().String()
+-		log.Debugln("Start New Health Checking {%s}", id)
+-		b := new(errgroup.Group)
+-		b.SetLimit(10)
++func (hc *HealthCheck) checkContext(ctx context.Context) {
++	for {
++		hc.mu.Lock()
++		if ctx.Err() != nil || hc.ctx.Err() != nil || len(hc.proxies) == 0 || time.Since(hc.checkedAt) < time.Second {
++			hc.mu.Unlock()
++			return
 +		}
-@@ -190,6 +195,7 @@
- 
- func (hc *HealthCheck) close() {
- 	hc.ctxCancel()
++		run := hc.running
++		// 上轮无人等待时已取消，重试等它释放拨测名额后再启动。
++		if run != nil && run.waiters == 0 {
++			hc.mu.Unlock()
++			select {
++			case <-run.done:
++				continue
++			case <-ctx.Done():
++				return
++			}
++		}
++		if run == nil {
++			runCtx, cancel := context.WithCancel(hc.ctx)
++			run = &healthCheckRun{done: make(chan struct{}), cancel: cancel}
++			hc.running = run
++			go hc.run(runCtx, run, hc.proxies)
++		}
++		run.waiters++
++		hc.mu.Unlock()
+@@ -134,8 +167,8 @@
+-		// execute default health check
+-		option := &extraOption{filters: nil, expectedStatus: hc.expectedStatus}
+-		hc.execute(b, hc.url, id, option)
+-
+-		// execute extra health check
+-		if len(hc.extra) != 0 {
+-			for url, option := range hc.extra {
+-				hc.execute(b, url, id, option)
++		select {
++		case <-run.done:
++		case <-ctx.Done():
++			hc.mu.Lock()
++			run.waiters--
++			// 定时任务和其他正在等待的请求仍需这轮结果。
++			if run.waiters == 0 {
++				run.cancel()
+@@ -142,0 +176 @@
++			hc.mu.Unlock()
+@@ -144,4 +178,2 @@
+-		_ = b.Wait()
+-		log.Debugln("Finish A Health Checking {%s}", id)
+-		return struct{}{}, nil
+-	})
++		return
++	}
+@@ -150 +182,26 @@
+-func (hc *HealthCheck) execute(b *errgroup.Group, url, uid string, option *extraOption) {
++func (hc *HealthCheck) run(ctx context.Context, run *healthCheckRun, proxies []C.Proxy) {
++	defer run.cancel()
++	id := utils.NewUUIDV4().String()
++	log.Debugln("Start New Health Checking {%s}", id)
++	b := new(errgroup.Group)
++	b.SetLimit(32)
++	hc.execute(ctx, b, proxies, hc.url, id, &extraOption{expectedStatus: hc.expectedStatus})
++	for url, option := range hc.extra {
++		if ctx.Err() != nil {
++			break
++		}
++		hc.execute(ctx, b, proxies, url, id, option)
++	}
++	_ = b.Wait()
++	log.Debugln("Finish A Health Checking {%s}", id)
++
++	hc.mu.Lock()
++	if ctx.Err() == nil {
++		hc.checkedAt = time.Now()
++	}
++	hc.running = nil
++	close(run.done)
++	hc.mu.Unlock()
++}
++
++func (hc *HealthCheck) execute(ctx context.Context, b *errgroup.Group, proxies []C.Proxy, url, uid string, option *extraOption) {
+@@ -171 +228,4 @@
+-	for _, proxy := range hc.proxies {
++	for _, proxy := range proxies {
++		if ctx.Err() != nil {
++			break
++		}
+@@ -181 +241,4 @@
+-			ctx, cancel := context.WithTimeout(hc.ctx, hc.timeout)
++			if ctx.Err() != nil {
++				return nil
++			}
++			ctx, cancel := context.WithTimeout(ctx, hc.timeout)
+@@ -192,0 +256,7 @@
 +	hc.workers.Wait()
- }
- 
- func NewHealthCheck(proxies []C.Proxy, url string, timeout uint, interval uint, lazy bool, expectedStatus utils.IntRanges[uint16]) *HealthCheck {
-@@ -200,7 +206,7 @@
- 	if timeout == 0 {
- 		timeout = 5000
- 	}
++	hc.mu.Lock()
++	run := hc.running
++	hc.mu.Unlock()
++	if run != nil {
++		<-run.done
++	}
+@@ -203 +273 @@
 -	ctx, cancel := context.WithCancel(context.Background())
 +	ctx, cancel := context.WithCancel(embedctx.Current())
- 
- 	return &HealthCheck{
- 		ctx:            ctx,
+@@ -215 +284,0 @@
+-		singleDo:       singledo.NewSingle[struct{}](time.Second),
 --- a/adapter/provider/provider.go
 +++ b/adapter/provider/provider.go
-@@ -63,7 +63,8 @@
- 
- func (bp *baseProvider) Initial() error {
- 	if bp.healthCheck.auto() {
+@@ -3,0 +4 @@
++	"context"
+@@ -66 +67,2 @@
 -		go bp.healthCheck.process()
 +		bp.healthCheck.workers.Add(1)
 +		go func() { defer bp.healthCheck.workers.Done(); bp.healthCheck.process() }()
- 	}
- 	return nil
- }
-@@ -98,0 +100,7 @@
+@@ -74,0 +77,4 @@
++func (bp *baseProvider) HealthCheckContext(ctx context.Context) {
++	bp.healthCheck.checkContext(ctx)
++}
++
+@@ -98,0 +105,7 @@
 +func (bp *baseProvider) SchedulesHealthCheck(url string) bool {
 +	hc := bp.healthCheck
 +	hc.mu.Lock()
@@ -76,17 +175,11 @@
 +	return hc.auto() && (hc.url == url || hc.extra[url] != nil)
 +}
 +
-@@ -107,7 +115,8 @@
- 	bp.version += 1
- 	bp.healthCheck.setProxies(proxies)
- 	if bp.healthCheck.auto() {
+@@ -110 +123,2 @@
 -		go bp.healthCheck.check()
 +		bp.healthCheck.workers.Add(1)
 +		go func() { defer bp.healthCheck.workers.Done(); bp.healthCheck.check() }()
- 	}
- }
- 
-@@ -160,4 +170,7 @@
+@@ -160,2 +174,5 @@
 -	if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name()); subscriptionInfo != "" {
 -		pp.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
 +	if vehicle, ok := pp.Vehicle().(*resource.HTTPVehicle); ok {
@@ -94,27 +187,19 @@
 +		if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(key); subscriptionInfo != "" {
 +			pp.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
 +		}
- 	}
- 	pp.closeAllConnections()
-@@ -177,8 +182,8 @@
- }
- 
- func (pp *proxySetProvider) Close() error {
+@@ -180,2 +197,2 @@
 -	_ = pp.baseProvider.Close()
 -	return pp.Fetcher.Close()
 +	_ = pp.Fetcher.Close()
 +	return pp.baseProvider.Close()
- }
- 
- func NewProxySetProvider(name string, interval time.Duration, payload []map[string]any, parser resource.Parser[[]C.Proxy], vehicle P.Vehicle, hc *HealthCheck) (*ProxySetProvider, error) {
-@@ -211,5 +216,6 @@
- 		httpVehicle.SetInRead(func(resp *http.Response) {
- 			if subscriptionInfo := resp.Header.Get("subscription-userinfo"); subscriptionInfo != "" {
+@@ -213 +230,2 @@
 -				cachefile.Cache().SetSubscriptionInfo(name, subscriptionInfo)
 +				key := cachefile.SubscriptionInfoKey(name, httpVehicle.Url())
 +				cachefile.Cache().SetSubscriptionInfo(key, subscriptionInfo)
- 				pd.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
- 			}
+--- a/constant/provider/interface.go
++++ b/constant/provider/interface.go
+@@ -83,0 +84 @@
++	HealthCheckContext(ctx context.Context)
 --- /dev/null
 +++ b/component/profile/cachefile/mishka_subscription_source.go
 @@ -0,0 +1,10 @@
