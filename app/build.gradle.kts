@@ -70,6 +70,7 @@ android {
         release {
             optimization.enable = true
             vcsInfo.include = false
+            proguardFiles("proguard-rules.pro")
             if (keystoreFile != null) signingConfig = signingConfigs.getByName("release")
         }
         debug {

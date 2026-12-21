@@ -2,7 +2,7 @@ package top.yukonga.mishka.util
 
 import android.text.format.DateUtils
 import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
@@ -16,7 +16,7 @@ import kotlin.time.Instant
 fun formatIsoTimeAsLocalShort(isoTime: String): String {
     if (isoTime.isBlank() || isoTime.startsWith("0001-")) return ""
     return try {
-        Instant.parse(isoTime).toLocalDateTime(TimeZone.currentSystemDefault()).formatShort()
+        Instant.parse(isoTime).toLocalDateTime(TimeZoneContext.System.currentTimeZone()).formatShort()
     } catch (_: Exception) {
         isoTime
     }
@@ -44,7 +44,7 @@ fun formatIsoTimeRelative(isoTime: String): String {
  */
 fun formatEpochMillisAsLocal(timestamp: Long): String {
     return Instant.fromEpochMilliseconds(timestamp)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
         .formatLong()
 }
 

@@ -28,7 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import top.yukonga.mishka.R
@@ -208,7 +208,7 @@ private fun SubscriptionQuotaCard(
     )
     val expireLabel = remember(expire) {
         if (expire > 0L) {
-            val dt = Instant.fromEpochSeconds(expire).toLocalDateTime(TimeZone.currentSystemDefault())
+            val dt = Instant.fromEpochSeconds(expire).toLocalDateTime(TimeZoneContext.System.currentTimeZone())
             val m = dt.month.number.toString().padStart(2, '0')
             val d = dt.day.toString().padStart(2, '0')
             "${dt.year}-$m-$d"

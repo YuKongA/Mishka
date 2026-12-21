@@ -38,7 +38,7 @@ class SystemDnsObserver(context: Context) {
     )
 
     /** 启动快照包含平台同步查询，调用方必须在 IO 线程执行。 */
-    fun snapshot(): PhysicalNetwork = selectDns(readNetworks()) ?: PhysicalNetwork.None
+    fun snapshot(): PhysicalNetwork = selectDns(readActiveNetwork()) ?: PhysicalNetwork.None
 
     fun observe(): Flow<PhysicalNetwork> = callbackFlow {
         val lock = Any()
@@ -88,8 +88,8 @@ class SystemDnsObserver(context: Context) {
         synchronized(lock) {
             connectivity.registerNetworkCallback(request, callback)
             try {
-                // 先注册再取快照，堵住两者之间的事件空窗；排队回调随后按序覆盖快照。
-                readNetworks(networks)
+                // 先注册再取活动网络快照，堵住两者之间的事件空窗；排队回调随后按序覆盖快照。
+                readActiveNetwork(networks)
                 trySend(selectDns(networks) ?: PhysicalNetwork.None)
             } catch (error: Throwable) {
                 connectivity.unregisterNetworkCallback(callback)
@@ -102,14 +102,13 @@ class SystemDnsObserver(context: Context) {
         .flowOn(Dispatchers.IO)
 
     // 回调只使用事件携带的对象；回调内同步查询可能读到过期或 null 状态。
-    private fun readNetworks(
+    private fun readActiveNetwork(
         networks: MutableMap<Network, NetworkInfo> = mutableMapOf(),
     ): Map<Network, NetworkInfo> {
-        for (network in connectivity.allNetworks) {
-            val capabilities = connectivity.getNetworkCapabilities(network) ?: continue
-            if (isEligible(capabilities)) {
-                networks[network] = NetworkInfo(capabilities, connectivity.getLinkProperties(network))
-            }
+        val network = connectivity.activeNetwork ?: return networks
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return networks
+        if (isEligible(capabilities)) {
+            networks[network] = NetworkInfo(capabilities, connectivity.getLinkProperties(network))
         }
         return networks
     }

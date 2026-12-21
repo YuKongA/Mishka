@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import top.yukonga.mishka.R
@@ -475,7 +475,7 @@ private fun expireText(expire: Long): String {
     if (expire <= 0) return stringResource(R.string.home_no_expire)
     val formatted = runCatching {
         Instant.fromEpochSeconds(expire)
-            .toLocalDateTime(TimeZone.currentSystemDefault())
+            .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
             .formatDateTime()
     }.getOrNull() ?: stringResource(R.string.home_expire_unknown)
     return "${stringResource(R.string.home_expire)} $formatted"
