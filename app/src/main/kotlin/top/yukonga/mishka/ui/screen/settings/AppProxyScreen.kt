@@ -74,6 +74,7 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -172,12 +173,12 @@ fun AppProxyScreen(
                 }
             },
         ) { innerPadding ->
-            val appList: @Composable () -> Unit = {
+            val pullToRefreshState = rememberPullToRefreshState()
+            val appList: @Composable (Modifier) -> Unit = { contentModifier ->
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                        .horizontalCutoutPadding()
+                        .then(contentModifier)
                         .scrollEndHaptic()
                         .overScrollVertical(scrollBehavior)
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -272,12 +273,20 @@ fun AppProxyScreen(
                 }
             }
             if (uiState.mode == AppProxyMode.AllowAll) {
-                appList()
+                appList(
+                    Modifier
+                        .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                        .horizontalCutoutPadding(),
+                )
             } else {
                 PullToRefresh(
                     isRefreshing = uiState.isRefreshing,
                     onRefresh = viewModel::refreshApps,
-                    modifier = Modifier.fillMaxSize(),
+                    pullToRefreshState = pullToRefreshState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                        .horizontalCutoutPadding(),
                     contentPadding = PaddingValues(top = innerPadding.calculateTopPadding() + 6.dp),
                     refreshTexts = listOf(
                         stringResource(R.string.refresh_pulling),
@@ -285,7 +294,7 @@ fun AppProxyScreen(
                         stringResource(R.string.refresh_refreshing),
                         stringResource(R.string.refresh_complete),
                     ),
-                    content = appList,
+                    content = { appList(Modifier) },
                 )
             }
         }
