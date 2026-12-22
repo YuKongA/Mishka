@@ -17,6 +17,7 @@ plugins {
 dependencies {
     baselineProfile(projects.baselineprofile)
     ksp(libs.androidx.room3.compiler)
+    ksp(libs.androidx.appfunctions.compiler)
     implementation(platform(libs.koin.bom))
     implementation(libs.bundles.koin)
     implementation(libs.bundles.androidx.lifecycle)
@@ -26,6 +27,7 @@ dependencies {
     implementation(libs.bundles.ktor)
     implementation(libs.bundles.miuix)
     implementation(libs.androidx.activity)
+    implementation(libs.androidx.appfunctions)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.hiddenapibypass)
@@ -265,10 +267,38 @@ tasks.configureEach {
     }
 }
 
+abstract class CopyAppFunctionAssetsTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val kspAssetsDir: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copyAssets() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        kspAssetsDir.asFileTree.forEach { file ->
+            if (file.isFile) {
+                file.copyTo(File(out, file.name), overwrite = true)
+            }
+        }
+    }
+}
+
 androidComponents {
-    // 剥除 release 冗余打包资源（不影响 services/**）
-    onVariants(selector().withBuildType("release")) {
-        it.packaging.resources.excludes.add("**")
+    // 剥除 release 冗余打包资源（不影响 services/**）；AppFunctions KSP 将 XML 产在 Java
+    // resources/assets 下，会被 excludes("**") 一并剥掉，故单独转入 release assets。
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.resources.excludes.add("**")
+        val capName = variant.name.replaceFirstChar(Char::uppercase)
+        val copyTask = tasks.register<CopyAppFunctionAssetsTask>("copy${capName}AppFunctionAssets") {
+            dependsOn("ksp${capName}Kotlin")
+            kspAssetsDir.from(layout.buildDirectory.dir("generated/ksp/${variant.name}/resources/assets"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copyTask, CopyAppFunctionAssetsTask::outputDir)
     }
 }
 

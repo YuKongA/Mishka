@@ -1,4 +1,6 @@
 <resources>
+    <string name="appfunctions_display_description">控制 VPN 代理開關、路由模式、分應用程式代理規則與代理群組節點</string>
+
     <!-- Notification Channels -->
     <string name="channel_vpn_name">VPN 服務狀態</string>
     <string name="channel_vpn_desc">Mishka 代理服務執行狀態</string>

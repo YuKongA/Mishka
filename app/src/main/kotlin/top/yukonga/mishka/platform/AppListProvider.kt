@@ -12,6 +12,7 @@ data class AppInfo(
     val packageName: String,
     val appName: String,
     val isSystemApp: Boolean,
+    val category: String = "undefined",
 )
 
 class AppListProvider(private val context: PlatformContext) {
@@ -44,9 +45,23 @@ class AppListProvider(private val context: PlatformContext) {
                     packageName = app.packageName,
                     appName = app.loadLabel(pm).toString(),
                     isSystemApp = app.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                    category = mapAppCategory(app.category),
                 )
             }
             .sortedBy { it.appName.lowercase() }
             .toPersistentList()
+    }
+
+    private fun mapAppCategory(category: Int): String = when (category) {
+        ApplicationInfo.CATEGORY_GAME -> "game"
+        ApplicationInfo.CATEGORY_AUDIO -> "audio"
+        ApplicationInfo.CATEGORY_VIDEO -> "video"
+        ApplicationInfo.CATEGORY_IMAGE -> "image"
+        ApplicationInfo.CATEGORY_SOCIAL -> "social"
+        ApplicationInfo.CATEGORY_NEWS -> "news"
+        ApplicationInfo.CATEGORY_MAPS -> "maps"
+        ApplicationInfo.CATEGORY_PRODUCTIVITY -> "productivity"
+        ApplicationInfo.CATEGORY_ACCESSIBILITY -> "accessibility"
+        else -> "undefined"
     }
 }

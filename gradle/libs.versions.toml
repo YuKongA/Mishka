@@ -1,6 +1,7 @@
 [versions]
 agp = "9.5.3"
 androidx-activity = "1.13.1"
+androidx-appfunctions = "1.0.0"
 androidx-benchmark = "1.5.0"
 androidx-compose-ui-tooling = "1.13.1"
 androidx-lifecycle = "2.11.1"
@@ -25,6 +26,8 @@ sqlite = "2.7.1"
 
 [libraries]
 androidx-activity = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
+androidx-appfunctions = { module = "androidx.appfunctions:appfunctions", version.ref = "androidx-appfunctions" }
+androidx-appfunctions-compiler = { module = "androidx.appfunctions:appfunctions-compiler", version.ref = "androidx-appfunctions" }
 androidx-benchmark-macro-junit4 = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "androidx-benchmark" }
 androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling", version.ref = "androidx-compose-ui-tooling" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview", version.ref = "androidx-compose-ui-tooling" }
