@@ -5,6 +5,7 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 import top.yukonga.mishka.data.backup.BackupManager
 import top.yukonga.mishka.data.database.getAppDatabase
+import top.yukonga.mishka.platform.AppFunctionsController
 import top.yukonga.mishka.platform.AppListProvider
 import top.yukonga.mishka.platform.BootStartManager
 import top.yukonga.mishka.platform.PlatformStorage
@@ -25,6 +26,7 @@ val androidPlatformModule: Module = module {
     single { AppListProvider(androidContext()) }
     single { WifiPolicyController(androidContext()) }
     single { BootStartManager(androidContext()) }
+    single { AppFunctionsController(androidContext(), get(), get()) }
     single { BackupManager(androidContext(), get(), get(), get(), get()) }
     single { ProfileUpdateScheduler(androidContext(), get(), get()) }
 }

@@ -29,6 +29,7 @@ import top.yukonga.mishka.viewmodel.AutomationViewModel
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -70,7 +71,7 @@ fun AutomationScreen(
             ),
         ) {
             item {
-                Spacer(Modifier.height(12.dp))
+                SmallTitle(text = stringResource(R.string.automation_intent_section))
             }
 
             groupedCardItems(
@@ -113,6 +114,49 @@ fun AutomationScreen(
                         fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
+                }
+            }
+
+            if (uiState.appFunctionsSupported) {
+                item {
+                    SmallTitle(text = stringResource(R.string.automation_app_functions_section))
+                }
+
+                groupedCardItems(
+                    keyPrefix = "app_functions",
+                    outerBottomPadding = 12.dp,
+                    items = listOf(
+                        CardItem("allowAppFunctions") {
+                            SwitchPreference(
+                                title = stringResource(R.string.automation_allow_app_functions),
+                                summary = stringResource(R.string.automation_allow_app_functions_summary),
+                                checked = uiState.appFunctionsEnabled,
+                                onCheckedChange = viewModel::setAppFunctionsEnabled,
+                            )
+                        },
+                    ),
+                )
+
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.automation_app_functions_security_hint),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.automation_app_functions_scope_hint),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
                 }
             }
 

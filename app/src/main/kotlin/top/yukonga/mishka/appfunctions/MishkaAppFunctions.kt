@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.annotation.RequiresApi
 import androidx.appfunctions.AppFunctionDeclaration
+import androidx.appfunctions.AppFunctionDisabledException
 import androidx.appfunctions.AppFunctionElementNotFoundException
 import androidx.appfunctions.AppFunctionService
 import androidx.appfunctions.AppFunctionServiceEntryPoint
@@ -16,6 +17,7 @@ import top.yukonga.mishka.data.repository.OverrideJsonStore
 import top.yukonga.mishka.data.repository.ProfileProcessor
 import top.yukonga.mishka.domain.repository.MihomoRepository
 import top.yukonga.mishka.domain.repository.SubscriptionRepository
+import top.yukonga.mishka.platform.AppFunctionsController
 import top.yukonga.mishka.platform.AppListProvider
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProxyServiceController
@@ -89,8 +91,8 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      *
      * @return Current [ProxyStatus] snapshot.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun getProxyStatus(): ProxyStatus = proxyHandler.getProxyStatus()
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun getProxyStatus(): ProxyStatus = requireEnabled { proxyHandler.getProxyStatus() }
 
     /**
      * Starts the VPN proxy service using the active subscription profile.
@@ -99,16 +101,16 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      *
      * @return [ProxyActionResult] describing whether startup succeeded or requires user interaction.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun startProxy(): ProxyActionResult = proxyHandler.startProxy()
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun startProxy(): ProxyActionResult = requireEnabled { proxyHandler.startProxy() }
 
     /**
      * Stops the VPN proxy service if it is running.
      *
      * @return [ProxyActionResult] confirming the stop request.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun stopProxy(): ProxyActionResult = proxyHandler.stopProxy()
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun stopProxy(): ProxyActionResult = requireEnabled { proxyHandler.stopProxy() }
 
     /**
      * Sets the proxy routing mode and restarts the VPN session if it is running.
@@ -116,8 +118,8 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param mode Target routing mode: `rule`, `global`, or `direct`.
      * @return Updated [ProxyStatus] after applying the routing mode.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun setRoutingMode(mode: String): ProxyStatus = proxyHandler.setRoutingMode(mode)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun setRoutingMode(mode: String): ProxyStatus = requireEnabled { proxyHandler.setRoutingMode(mode) }
 
     // === Per-App Proxy ===
 
@@ -126,8 +128,8 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      *
      * @return Current [AppProxyConfig].
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun getAppProxyConfig(): AppProxyConfig = proxyHandler.getAppProxyConfig()
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun getAppProxyConfig(): AppProxyConfig = requireEnabled { proxyHandler.getAppProxyConfig() }
 
     /**
      * Lists installed applications eligible for per-app VPN proxy routing along with their category and selection state.
@@ -136,11 +138,11 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param query Optional case-insensitive substring matching app name or package name. Null or empty returns all matching apps.
      * @return List of [ProxyableApp] items sorted alphabetically by app name.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun listProxyableApps(
         includeSystemApps: Boolean = false,
         query: String? = null,
-    ): List<ProxyableApp> = proxyHandler.listProxyableApps(includeSystemApps, query)
+    ): List<ProxyableApp> = requireEnabled { proxyHandler.listProxyableApps(includeSystemApps, query) }
 
     /**
      * Updates the per-app VPN proxy mode and package selection, restarting an active VPN session if the configuration changed.
@@ -150,12 +152,12 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param updateAction How to apply [packages]: `replace` (default when null or empty), `add`, or `remove`.
      * @return Updated [AppProxyConfig] reflecting the persisted selection.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun setAppProxyConfig(
         mode: String,
         packages: List<String> = emptyList(),
         updateAction: String? = null,
-    ): AppProxyConfig = proxyHandler.setAppProxyConfig(mode, packages, updateAction)
+    ): AppProxyConfig = requireEnabled { proxyHandler.setAppProxyConfig(mode, packages, updateAction) }
 
     // === Proxy Groups & Latency ===
 
@@ -164,8 +166,8 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      *
      * @return List of [ProxyGroupSummary] items.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun listProxyGroups(): List<ProxyGroupSummary> = proxyHandler.listProxyGroups()
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun listProxyGroups(): List<ProxyGroupSummary> = requireEnabled { proxyHandler.listProxyGroups() }
 
     /**
      * Selects an outbound node in the specified proxy group, or unfixes a pinned URLTest/Fallback group back to automatic selection.
@@ -174,11 +176,11 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param nodeName Exact name of the candidate node within [groupName], or null/empty to unfix a URLTest or Fallback group back to automatic selection.
      * @return Updated [ProxyGroupSummary] for the modified group.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun selectProxyNode(
         groupName: String,
         nodeName: String? = null,
-    ): ProxyGroupSummary = proxyHandler.selectProxyNode(groupName, nodeName)
+    ): ProxyGroupSummary = requireEnabled { proxyHandler.selectProxyNode(groupName, nodeName) }
 
     /**
      * Runs a latency health check for the specified proxy group and returns the updated active node and reachability summary.
@@ -186,9 +188,9 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param groupName Exact name of the proxy group to test.
      * @return [GroupLatencyResult] summarizing delays after the check completes.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun testProxyGroupLatency(groupName: String): GroupLatencyResult =
-        proxyHandler.testProxyGroupLatency(groupName)
+        requireEnabled { proxyHandler.testProxyGroupLatency(groupName) }
 
     // === Subscriptions ===
 
@@ -199,8 +201,9 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      *
      * @return List of [SubscriptionSummary] items.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun listSubscriptions(): List<SubscriptionSummary> = subscriptionHandler.listSubscriptions()
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun listSubscriptions(): List<SubscriptionSummary> =
+        requireEnabled { subscriptionHandler.listSubscriptions() }
 
     /**
      * Switches the active subscription profile by UUID or exact name, restarting the VPN session if it is running.
@@ -208,9 +211,9 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param subscriptionIdOrName Exact subscription UUID or case-insensitive display name.
      * @return [ProxyActionResult] describing the active profile switch.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun switchSubscription(subscriptionIdOrName: String): ProxyActionResult =
-        subscriptionHandler.switchSubscription(subscriptionIdOrName)
+        requireEnabled { subscriptionHandler.switchSubscription(subscriptionIdOrName) }
 
     /**
      * Refreshes one or all URL subscription profiles from their remote sources and restarts the proxy if the active profile changed.
@@ -218,9 +221,9 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param subscriptionIdOrName Optional subscription UUID or name. Pass null or empty to update the active subscription, or `all` to update every URL subscription.
      * @return [SubscriptionUpdateResult] with counts, updated names, and any errors.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun updateSubscription(subscriptionIdOrName: String? = null): SubscriptionUpdateResult =
-        subscriptionHandler.updateSubscription(subscriptionIdOrName)
+        requireEnabled { subscriptionHandler.updateSubscription(subscriptionIdOrName) }
 
     /**
      * Imports a new URL subscription or edits an existing subscription's metadata and re-validates it.
@@ -236,7 +239,7 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param ageSecretKey Optional age decryption secret key for encrypted subscriptions.
      * @return Created or updated [SubscriptionSummary].
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun saveSubscription(
         subscriptionIdOrName: String? = null,
         url: String? = null,
@@ -244,9 +247,11 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
         updateIntervalMinutes: Long = -1L,
         userAgent: String? = null,
         ageSecretKey: String? = null,
-    ): SubscriptionSummary = subscriptionHandler.saveSubscription(
-        subscriptionIdOrName, url, name, updateIntervalMinutes, userAgent, ageSecretKey,
-    )
+    ): SubscriptionSummary = requireEnabled {
+        subscriptionHandler.saveSubscription(
+            subscriptionIdOrName, url, name, updateIntervalMinutes, userAgent, ageSecretKey,
+        )
+    }
 
     /**
      * Permanently deletes a subscription profile and its stored selections.
@@ -256,9 +261,9 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param subscriptionIdOrName Exact subscription UUID or case-insensitive display name.
      * @return [ProxyActionResult] confirming deletion and any proxy state change.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun deleteSubscription(subscriptionIdOrName: String): ProxyActionResult =
-        subscriptionHandler.deleteSubscription(subscriptionIdOrName)
+        requireEnabled { subscriptionHandler.deleteSubscription(subscriptionIdOrName) }
 
     // === Connections, Rules, Providers, DNS & Logs ===
 
@@ -269,11 +274,11 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param limit Maximum number of connections to return (1 to 100, defaults to 30).
      * @return [ConnectionsSummary] sorted by total connection traffic descending.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun listActiveConnections(
         query: String? = null,
         limit: Int = 30,
-    ): ConnectionsSummary = diagnosticsHandler.listActiveConnections(query, limit)
+    ): ConnectionsSummary = requireEnabled { diagnosticsHandler.listActiveConnections(query, limit) }
 
     /**
      * Closes either a single active connection by ID or all active connections inside the running mihomo core.
@@ -281,9 +286,9 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param connectionId Optional connection ID from [listActiveConnections]. Null or empty closes all connections.
      * @return [ProxyActionResult] confirming the operation.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun closeConnections(connectionId: String? = null): ProxyActionResult =
-        diagnosticsHandler.closeConnections(connectionId)
+        requireEnabled { diagnosticsHandler.closeConnections(connectionId) }
 
     /**
      * Queries mihomo's internal DNS resolver for a domain name and record type.
@@ -292,11 +297,11 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param recordType Optional DNS record type: `A` (default), `AAAA`, `CNAME`, `TXT`, `MX`, `HTTPS`, `NS`, `PTR`, or `SRV`.
      * @return [DnsQuerySummary] containing the DNS status and answer records.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun queryDns(
         domain: String,
         recordType: String? = null,
-    ): DnsQuerySummary = diagnosticsHandler.queryDns(domain, recordType)
+    ): DnsQuerySummary = requireEnabled { diagnosticsHandler.queryDns(domain, recordType) }
 
     /**
      * Lists routing rules currently loaded in the running mihomo core, optionally filtered by keyword.
@@ -305,11 +310,11 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param limit Maximum number of rules to return (1 to 200, defaults to 50).
      * @return [RulesSummary] with total match count and bounded rule list.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun listRules(
         query: String? = null,
         limit: Int = 50,
-    ): RulesSummary = diagnosticsHandler.listRules(query, limit)
+    ): RulesSummary = requireEnabled { diagnosticsHandler.listRules(query, limit) }
 
     /**
      * Updates proxy providers and/or rule providers inside the running mihomo core.
@@ -318,11 +323,11 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param kind Optional provider category: `all` (default), `proxy`, or `rule`.
      * @return [ProxyActionResult] summarizing updated providers.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun updateProviders(
         providerName: String? = null,
         kind: String? = null,
-    ): ProxyActionResult = diagnosticsHandler.updateProviders(providerName, kind)
+    ): ProxyActionResult = requireEnabled { diagnosticsHandler.updateProviders(providerName, kind) }
 
     /**
      * Collects recent mihomo core log entries from the in-memory log buffer or a brief live stream sample.
@@ -335,12 +340,20 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
      * @param limit Maximum number of log entries to return (1 to 100, defaults to 50).
      * @return [LogsSummary] containing recent log entries.
      */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
     suspend fun getRecentLogs(
         level: String? = null,
         sampleMs: Int = 1500,
         limit: Int = 50,
-    ): LogsSummary = diagnosticsHandler.getRecentLogs(level, sampleMs, limit)
+    ): LogsSummary = requireEnabled { diagnosticsHandler.getRecentLogs(level, sampleMs, limit) }
+
+    // 纵深防御：即使系统索引同步存在异步窗口或被外部强制启用，关闭开关后仍立即拒绝所有调用。
+    private inline fun <T> requireEnabled(block: () -> T): T {
+        if (!AppFunctionsController.isEnabled(storage)) {
+            throw AppFunctionDisabledException("AppFunctions is disabled in Mishka settings.")
+        }
+        return block()
+    }
 
     private fun createVpnPermissionIntent(subscriptionId: String): PendingIntent {
         val intent = Intent(this, VpnPermissionActivity::class.java)

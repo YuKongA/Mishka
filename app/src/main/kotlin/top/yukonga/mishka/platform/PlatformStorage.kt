@@ -42,6 +42,9 @@ object StorageKeys {
     // 磁贴由系统绑定、内部跳板走应用内调用，两者都不经过此开关
     const val EXTERNAL_CONTROL_ALLOWED = "external_control_allowed"
 
+    // Android 16+ AppFunctions 开关，默认关。开启后同步系统索引并允许受系统授权的 AI 助手调用
+    const val APP_FUNCTIONS_ENABLED = "app_functions_enabled"
+
     // 分应用代理
     const val APP_PROXY_MODE = "app_proxy_mode"
     const val APP_PROXY_PACKAGES = "app_proxy_packages"

@@ -46,7 +46,7 @@ val viewModelModule = module {
     single { NetworkSettingsViewModel(get()) }
     single { MetaSettingsViewModel(get()) }
     single { ExternalControlViewModel(get()) }
-    single { AutomationViewModel(get()) }
+    single { AutomationViewModel(get(), get()) }
     single { LogViewModel() }
     single { ProviderViewModel() }
     single { ConnectionViewModel() }
