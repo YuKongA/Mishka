@@ -1,4 +1,6 @@
 <resources>
+    <string name="appfunctions_display_description">控制 VPN 代理开关、路由模式、分应用代理规则和代理组节点</string>
+
     <!-- Notification Channels -->
     <string name="channel_vpn_name">VPN 服务状态</string>
     <string name="channel_vpn_desc">Mishka 代理服务运行状态</string>
@@ -498,11 +500,17 @@
     <string name="external_control_secret_hint">HTTP API 的 Bearer 鉴权令牌。留空时优先使用订阅配置中的 secret；若订阅未设置则随机生成。</string>
     <string name="automation_title">自动化</string>
     <string name="settings_automation_summary">允许其他应用控制代理</string>
+    <string name="automation_intent_section">Intent 控制</string>
     <string name="automation_allow_external">允许外部应用控制</string>
     <string name="automation_allow_external_summary">允许其他应用通过 intent 启动、停止、切换和重启代理</string>
     <string name="automation_actions_hint">支持的动作：START_PROXY / STOP_PROXY / TOGGLE_PROXY / RESTART_PROXY。</string>
     <string name="automation_result_hint">动作完成时调用方收到 RESULT_OK；请求被拒绝、代理处于过渡态或无可用订阅时收到 RESULT_CANCELED。</string>
     <string name="automation_scope_hint">关闭后，快捷设置磁贴与应用内控制照常工作，它们不经过此开关。</string>
+    <string name="automation_app_functions_section">AppFunctions</string>
+    <string name="automation_allow_app_functions">启用 AppFunctions</string>
+    <string name="automation_allow_app_functions_summary">允许受系统授权的 AI 助手发现并调用 Mishka 的代理与订阅管理功能</string>
+    <string name="automation_app_functions_security_hint">默认关闭。仅受系统 BIND_APP_FUNCTION_SERVICE 权限保护的助手可发起调用，关闭开关后会立即拒绝所有请求。</string>
+    <string name="automation_app_functions_scope_hint">覆盖代理启停、路由模式、分应用代理、节点切换与测速、订阅管理以及连接/DNS/规则/日志诊断。</string>
     <string name="settings_external_control_summary">覆写外部控制器配置</string>
 
     <!-- File Manager -->

@@ -422,31 +422,39 @@ class ProxyViewModel(
         private const val TAG = "ProxyViewModel"
     }
 
-    private fun readOwnDelay(proxy: ProxyNode, name: String, testUrl: String): Int? {
+    private fun resolveDelay(name: String, groupTestUrl: String, allProxies: Map<String, ProxyNode>): Int? =
+        resolveProxyDelay(name, groupTestUrl, allProxies) { providerProbes[it]?.testUrl }
+}
+
+/** 子组沿 now 取当前出口；叶子尚无记录时回退到子组自身测速历史，步数上限防配置环。 */
+internal fun resolveProxyDelay(
+    name: String,
+    groupTestUrl: String,
+    allProxies: Map<String, ProxyNode>,
+    providerTestUrlOf: (String) -> String? = { null },
+): Int? {
+    fun readOwnDelay(proxy: ProxyNode, nodeName: String, testUrl: String): Int? {
         val delay = proxy.extra[testUrl]?.history?.lastOrNull()?.delay
-            ?: providerProbes[name]?.let { proxy.extra[it.testUrl] }?.history?.lastOrNull()?.delay
+            ?: providerTestUrlOf(nodeName)?.let { proxy.extra[it] }?.history?.lastOrNull()?.delay
             ?: proxy.history.lastOrNull()?.delay
             ?: return null
         return if (delay > 0) delay else DelayResult.FAILED
     }
 
-    /** 子组沿 now 取当前出口；叶子尚无记录时回退到子组自身测速历史，步数上限防配置环。 */
-    private fun resolveDelay(name: String, groupTestUrl: String, allProxies: Map<String, ProxyNode>): Int? {
-        var current = name
-        var testUrl = groupTestUrl
-        var remaining = allProxies.size + 1
-        while (remaining-- > 0) {
-            val proxy = allProxies[current] ?: return null
-            if (proxy.now.isNotEmpty()) {
-                testUrl = proxy.testUrl.ifEmpty { testUrl }
-                current = proxy.now
-                continue
-            }
-            val leafDelay = readOwnDelay(proxy, current, testUrl)
-            if (leafDelay != null) return leafDelay
-            break
+    var current = name
+    var testUrl = groupTestUrl
+    var remaining = allProxies.size + 1
+    while (remaining-- > 0) {
+        val proxy = allProxies[current] ?: return null
+        if (proxy.now.isNotEmpty()) {
+            testUrl = proxy.testUrl.ifEmpty { testUrl }
+            current = proxy.now
+            continue
         }
-        val origin = allProxies[name] ?: return null
-        return if (origin.now.isNotEmpty()) readOwnDelay(origin, name, groupTestUrl) else null
+        val leafDelay = readOwnDelay(proxy, current, testUrl)
+        if (leafDelay != null) return leafDelay
+        break
     }
+    val origin = allProxies[name] ?: return null
+    return if (origin.now.isNotEmpty()) readOwnDelay(origin, name, groupTestUrl) else null
 }

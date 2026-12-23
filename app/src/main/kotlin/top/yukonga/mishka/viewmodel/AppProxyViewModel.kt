@@ -210,6 +210,18 @@ class AppProxyViewModel(
         return true
     }
 
+    /** 供外部入口（如 AppFunctions）落盘分应用代理配置后同步内存态，避免页面停留旧勾选。 */
+    fun syncExternalConfig(mode: AppProxyMode, packages: Set<String>) {
+        val persistent = packages.toPersistentSet()
+        initialMode = mode
+        initialPackages = persistent
+        _sortAnchor.value = persistent
+        _uiState.value = _uiState.value.copy(
+            mode = mode,
+            selectedPackages = persistent,
+        )
+    }
+
     private companion object {
         /** 离开页面到停止共享的宽限期，覆盖旋转屏 / 短暂切走导致的重订阅 */
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L

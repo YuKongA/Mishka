@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name" translatable="false">Mishka</string>
+    <string name="appfunctions_display_description">Control VPN proxy state, routing mode, per-app proxy rules, and proxy groups</string>
 
     <!-- Notification Channels -->
     <string name="channel_vpn_name">VPN Service Status</string>
@@ -500,11 +501,17 @@
     <string name="external_control_secret_hint">Bearer token for the HTTP API. When empty, falls back to the secret defined in the subscription config, or a random one if the subscription does not set it.</string>
     <string name="automation_title">Automation</string>
     <string name="settings_automation_summary">Allow other apps to control the proxy</string>
+    <string name="automation_intent_section">Intent Control</string>
     <string name="automation_allow_external">Allow external app control</string>
     <string name="automation_allow_external_summary">Let other apps start, stop, toggle and restart the proxy by sending an intent</string>
     <string name="automation_actions_hint">Supported actions: START_PROXY / STOP_PROXY / TOGGLE_PROXY / RESTART_PROXY.</string>
     <string name="automation_result_hint">The calling app receives RESULT_OK when the action is done, and RESULT_CANCELED when the request is refused, the proxy is mid-transition or no subscription is available.</string>
     <string name="automation_scope_hint">The Quick Settings tile and the in-app controls keep working when this is off — they never go through this switch.</string>
+    <string name="automation_app_functions_section">AppFunctions</string>
+    <string name="automation_allow_app_functions">Enable AppFunctions</string>
+    <string name="automation_allow_app_functions_summary">Allow system-authorized AI assistants to discover and invoke Mishka proxy and subscription actions</string>
+    <string name="automation_app_functions_security_hint">Disabled by default. Calls are restricted by Android BIND_APP_FUNCTION_SERVICE protection and are rejected immediately when this switch is off.</string>
+    <string name="automation_app_functions_scope_hint">Covers proxy control, routing mode, per-app proxy, node selection and latency tests, subscription management, and core diagnostics.</string>
     <string name="settings_external_control_summary">Overwrite external controller configuration</string>
 
     <!-- File Manager -->

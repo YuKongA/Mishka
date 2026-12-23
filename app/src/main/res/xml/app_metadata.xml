@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppFunctionAppMetadata xmlns:appfn="http://schemas.android.com/apk/androidx.appfunctions"
+    appfn:instructions="Mishka is an Android VPN proxy client powered by mihomo. Its AppFunctions control the VPN proxy service, routing mode, per-app proxy rules, proxy groups and latency checks, subscription lifecycle, and runtime diagnostics (connections, DNS, rules, providers, logs).
+
+Operational Patterns:
+- Call 'listProxyableApps' and 'getAppProxyConfig' before calling 'setAppProxyConfig'; batch package updates in a single call because each change restarts an active VPN session.
+- Call 'listProxyGroups' before 'selectProxyNode' or 'testProxyGroupLatency' to get exact group and node names; pass null/empty nodeName to 'selectProxyNode' to unfix a URLTest/Fallback group back to automatic selection.
+- Call 'listSubscriptions' before 'switchSubscription', 'updateSubscription', 'saveSubscription' (edit), or 'deleteSubscription'.
+- Use 'listActiveConnections', 'listRules', 'queryDns', and 'getRecentLogs' for network troubleshooting while the VPN is running; call 'closeConnections' to drop stale sessions after switching nodes.
+
+Safety &amp; Constraints:
+- Runtime operations (proxy groups, connections, rules, providers, DNS, logs) require the VPN service to be running.
+- Destructive operations ('deleteSubscription') must only be executed when explicitly requested by the user.
+- Saved age decryption secret keys are never returned in plaintext."
+    appfn:displayDescription="@string/appfunctions_display_description" />
