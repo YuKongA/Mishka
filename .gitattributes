@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Unified diff context includes a leading space, including blank and tab-indented lines.
+*.patch whitespace=-blank-at-eol,-space-before-tab

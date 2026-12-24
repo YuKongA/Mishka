@@ -1,0 +1,294 @@
+--- a/adapter/outbound/tailscale.go
++++ b/adapter/outbound/tailscale.go
+@@ -24,2 +24,3 @@
+ 	ts "github.com/metacubex/tailscale"
++	"github.com/metacubex/tailscale/client/local"
+ 	"github.com/metacubex/tailscale/envknob"
+@@ -37,7 +38,11 @@
+-	server      *tsnet.Server
+-	dnsResolver *dns.Resolver
+-	option      TailscaleOption
+-	ctx         context.Context
+-	cancel      context.CancelFunc
+-	startOnce   sync.Once
+-	startErr    error
++	server            *tsnet.Server
++	dnsResolver       *dns.Resolver
++	option            TailscaleOption
++	managed           bool
++	managedIPv6       C.DomainMatcher
++	managedNetChanges <-chan struct{}
++	managedNetWork    sync.WaitGroup
++	ctx               context.Context
++	cancel            context.CancelFunc
++	startOnce         sync.Once
++	startErr          error
+@@ -114,4 +119,13 @@
+ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
++	return newTailscale(context.Background(), option, "")
++}
++
++// NewManagedTailscale 要求调用方已单独校验托管节点的状态目录。
++func NewManagedTailscale(parent context.Context, option TailscaleOption, dnsName string) (*Tailscale, error) {
++	return newTailscale(parent, option, dnsName)
++}
++
++func newTailscale(parent context.Context, option TailscaleOption, dnsName string) (*Tailscale, error) {
+ 	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
+ 		return nil, err
+ 	}
+@@ -119,15 +133,19 @@
+ 		option.StateDir = "tailscale"
+ 	}
+ 	option.StateDir = C.Path.Resolve(option.StateDir)
++	managed := dnsName != ""
+-	if !C.Path.IsSafePath(option.StateDir) {
++	if !managed && !C.Path.IsSafePath(option.StateDir) {
+ 		return nil, C.Path.ErrNotSafePath(option.StateDir)
+ 	}
+ 
+ 	addr := option.ControlURL
+ 	if addr == "" {
+ 		addr = "tailscale"
+ 	}
+-	ctx, cancel := context.WithCancel(context.Background())
++	if parent == nil {
++		parent = context.Background()
++	}
++	ctx, cancel := context.WithCancel(parent)
+ 	outbound := &Tailscale{
+ 		Base: NewBase(BaseOption{
+ 			Name:         option.Name,
+@@ -141,4 +159,5 @@
+ 		}),
+ 		option:        option,
++		managed:       managed,
+ 		ctx:           ctx,
+ 		cancel:        cancel,
+@@ -183,28 +202,76 @@
+ 			log.Debugln("[Tailscale](%s) %s", option.Name, fmt.Sprintf(format, args...))
+ 		},
+ 	}
++	if managed {
++		// 登录 URL 只经应用的状态通道发布，不写入日志。
++		outbound.server.UserLogf = func(string, ...any) {}
++		outbound.server.Logf = func(string, ...any) {}
++	}
+ 	dnsTransport := tailscaleDNSTransport{tailscale: outbound}
+ 	outbound.dnsResolver = dns.NewResolverFromClient(dnsTransport)
+-	outbound.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(option.Name, dnsTransport)
++	if !managed {
++		dnsName = option.Name
++	}
++	outbound.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(dnsName, dnsTransport)
+ 	return outbound, nil
+ }
+ 
++func (t *Tailscale) ManagedLocalClient(ctx context.Context) (*local.Client, error) {
++	if !t.managed {
++		return nil, errors.New("tailscale node is not managed")
++	}
++	if err := t.ensureStarted(ctx); err != nil {
++		return nil, err
++	}
++	return t.server.LocalClient()
++}
++
++// SetManagedNetworkChanges 必须在启动前设置，启动后才开始监听。
++func (t *Tailscale) SetManagedNetworkChanges(ch <-chan struct{}) {
++	t.managedNetChanges = ch
++}
++
++// SetManagedIPv6Domains 允许托管 MagicDNS 域名绕过订阅的全局 DisableIPv6。
++func (t *Tailscale) SetManagedIPv6Domains(matcher C.DomainMatcher) {
++	t.managedIPv6 = matcher
++}
++
++func (t *Tailscale) watchManagedNetwork() {
++	sys := t.server.Sys()
++	for {
++		select {
++		case <-t.ctx.Done():
++			return
++		case <-t.managedNetChanges:
++			if t.ctx.Err() != nil {
++				return
++			}
++			sys.NetMon.Get().InjectEvent()
++			// Android 网络句柄可能已变，即使 IP 和接口名不变也要重绑。
++			sys.MagicSock.Get().Rebind()
++		}
++	}
++}
++
+ func (t *Tailscale) start() error {
+ 	t.startOnce.Do(func() {
+ 		if err := t.server.Start(); err != nil {
+ 			t.startErr = err
+ 			t.setBackendInitialized(err)
+ 			return
+ 		}
+ 		t.serverStarted = true
++		if t.managedNetChanges != nil {
++			t.managedNetWork.Go(t.watchManagedNetwork)
++		}
+ 		ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
+ 		defer cancel()
+ 		if err := t.applyPrefs(ctx); err != nil {
+ 			t.startErr = err
+ 			t.setBackendInitialized(err)
+ 			return
+ 		}
+-		go t.watchBackendState()
++		t.managedNetWork.Go(t.watchBackendState)
+ 	})
+ 	return t.startErr
+ }
+@@ -280,6 +348,14 @@
+ 	if err != nil {
+ 		return err
+ 	}
++	if t.managed {
++		if mp == nil {
++			mp = &ipn.MaskedPrefs{}
++		}
++		mp.AutoExitNodeSet = true
++		mp.ExitNodeIDSet = true
++		mp.ExitNodeIPSet = true
++	}
+ 	if mp == nil {
+ 		return nil
+ 	}
+@@ -361,6 +437,32 @@
+ 		return nil, err
+ 	}
+ 	v4, v6 := t.server.TailscaleIPs()
++	if metadata.Host != "" && t.managedIPv6 != nil && t.managedIPv6.MatchDomain(metadata.Host) {
++		ips, err := t.resolveManagedIPs(ctx, metadata.Host)
++		if err != nil {
++			return nil, err
++		}
++		ipv4s, ipv6s := resolver.SortationAddr(ips)
++		var lastErr error
++		for _, ip := range append(ipv4s, ipv6s...) {
++			src := v4
++			if ip.Is6() {
++				src = v6
++			}
++			if !src.IsValid() {
++				continue
++			}
++			tcpConn, dialErr := netStack.DialContextTCPWithBind(ctx, src, netip.AddrPortFrom(ip, metadata.DstPort))
++			if dialErr == nil {
++				return NewConn(tcpConn, t), nil
++			}
++			lastErr = dialErr
++		}
++		if lastErr != nil {
++			return nil, lastErr
++		}
++		return nil, resolver.ErrIPNotFound
++	}
+ 	options := t.DialOptions()
+ 	options = append(options, dialer.WithResolver(t.dnsResolver))
+ 	options = append(options, dialer.WithNetDialer(dialer.NetDialerFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+@@ -414,12 +516,41 @@
+ func (t *Tailscale) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+ 	if metadata.Host != "" {
++		if t.managedIPv6 != nil && t.managedIPv6.MatchDomain(metadata.Host) {
++			ips, err := t.resolveManagedIPs(ctx, metadata.Host)
++			if err != nil {
++				return fmt.Errorf("can't resolve ip: %w", err)
++			}
++			ipv4s, ipv6s := resolver.SortationAddr(ips)
++			if len(ipv4s) > 0 {
++				metadata.DstIP = ipv4s[0]
++			} else if len(ipv6s) > 0 {
++				metadata.DstIP = ipv6s[0]
++			} else {
++				return fmt.Errorf("can't resolve ip: %w", resolver.ErrIPNotFound)
++			}
++			return nil
++		}
+ 		ip, err := resolveIPWithResolver(ctx, metadata.Host, t.prefer, t.dnsResolver)
+ 		if err != nil {
+ 			return fmt.Errorf("can't resolve ip: %w", err)
+ 		}
+ 		metadata.DstIP = ip
+ 	}
+ 	return nil
+ }
++
++func (t *Tailscale) resolveManagedIPs(ctx context.Context, host string) ([]netip.Addr, error) {
++	if node, ok := resolver.DefaultHosts.Search(host, false); ok {
++		return node.IPs, nil
++	}
++	ips, err := t.dnsResolver.LookupIP(ctx, host)
++	if err != nil {
++		return nil, err
++	}
++	if len(ips) == 0 {
++		return nil, fmt.Errorf("%w: %s", resolver.ErrIPNotFound, host)
++	}
++	return ips, nil
++}
+ 
+ type tailscaleDNSTransport struct {
+@@ -478,6 +608,7 @@
+ 	t.startOnce.Do(func() {
+ 		t.startErr = errors.New("tailscale outbound closed")
+ 	})
++	t.managedNetWork.Wait()
+ 	if t.server != nil && t.serverStarted { // tsnet.Server.Close() must not be called before or concurrently with Start.
+ 		return t.server.Close()
+ 	}
+--- a/adapter/outbound/tailscale_stub.go
++++ b/adapter/outbound/tailscale_stub.go
+@@ -5,1 +5,7 @@
+-import "fmt"
++import (
++	"context"
++	"fmt"
++
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/tailscale/client/local"
++)
+@@ -28,0 +34,12 @@
++
++func NewManagedTailscale(_ context.Context, option TailscaleOption, _ string) (*Tailscale, error) {
++	return NewTailscale(option)
++}
++
++func (t *Tailscale) ManagedLocalClient(context.Context) (*local.Client, error) {
++	return nil, fmt.Errorf("tailscale support is disabled")
++}
++
++func (t *Tailscale) SetManagedNetworkChanges(<-chan struct{}) {}
++
++func (t *Tailscale) SetManagedIPv6Domains(C.DomainMatcher) {}
+--- /dev/null
++++ b/tunnel/mishka_destination.go
+@@ -0,0 +1,23 @@
++package tunnel
++
++import (
++	"errors"
++	"sync/atomic"
++
++	C "github.com/metacubex/mihomo/constant"
++)
++
++type destinationSelector func(*C.Metadata) C.Proxy
++
++var vpnDestination atomic.Pointer[destinationSelector]
++var errManagedUDPDisabled = errors.New("UDP is disabled for the managed VPN destination")
++var ErrManagedRouteUnavailable = errors.New("managed VPN route is unavailable")
++
++func SetVPNDestination(selectProxy func(*C.Metadata) C.Proxy) {
++	if selectProxy == nil {
++		vpnDestination.Store(nil)
++		return
++	}
++	selector := destinationSelector(selectProxy)
++	vpnDestination.Store(&selector)
++}

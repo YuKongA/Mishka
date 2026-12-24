@@ -1,22 +1,21 @@
 package top.yukonga.mishka.platform
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
+import android.os.Bundle
+import android.os.ResultReceiver
+import android.os.SystemClock
 import android.util.Log
-import androidx.activity.result.ActivityResultLauncher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import top.yukonga.mishka.R
 import top.yukonga.mishka.service.MishkaTunService
 import top.yukonga.mishka.service.ProfileFileOps
+import top.yukonga.mishka.service.TailscaleIdentity
 import top.yukonga.mishka.service.TransitionWakeLock
-import top.yukonga.mishka.service.TransitionWakeLock.releaseQuietly
+import kotlin.coroutines.resume
 
 enum class ProxyState {
     Stopped,
@@ -36,6 +35,9 @@ data class ProxyServiceStatus(
     val errorNotified: Boolean = false,
     internal val profileEgress: String? = null,
     internal val profileTrustCertificates: List<String> = emptyList(),
+    internal val standaloneTailscale: Boolean = false,
+    internal val tailscaleEnabled: Boolean = false,
+    internal val tailscaleRoutes: List<String> = emptyList(),
 )
 
 /** 外部 intent 请求的启停动作。 */
@@ -65,13 +67,6 @@ class ProxyServiceController(private val context: Context) {
     // 见 verifyAndSyncState：自动连接每进程只消费一次
     private var launchAutoConnectConsumed = false
 
-    // 不接外部 scope：Koin 的那个实例随进程存活，其余入口（Tile / BootReceiver /
-    // VpnPermissionActivity）是只发 start/stop 的短命自建实例，两者都没有可级联取消的宿主
-    private val scope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
-
-    @Volatile
-    private var pendingRestartJob: Job? = null
-
     val status: StateFlow<ProxyServiceStatus> = ProxyServiceBridge.state
     val startupProgress: StateFlow<StartupProgress?> = ProxyServiceBridge.startupProgress
 
@@ -81,10 +76,9 @@ class ProxyServiceController(private val context: Context) {
         return true
     }
 
-    fun restart(subscriptionId: String? = null): Boolean {
-        val id = prepareVpnStart(subscriptionId) ?: return false
-        restartValidated(id)
-        return true
+    fun restart(): Boolean {
+        prepareVpnStart(null) ?: return false
+        return dispatchRestart(MishkaTunService.ACTION_RESTART)
     }
 
     /** [id] 已通过订阅和 VPN 校验，别再做一次主线程磁盘 stat。 */
@@ -101,12 +95,17 @@ class ProxyServiceController(private val context: Context) {
         }
     }
 
-    private fun restartValidated(id: String) {
-        val intent = buildServiceIntent(MishkaTunService.ACTION_RESTART).apply {
-            putExtra(EXTRA_SUBSCRIPTION_ID, id)
-        }
-        val serviceRunning = ProxyServiceBridge.state.value.state.let {
-            it == ProxyState.Running || it == ProxyState.Starting || it == ProxyState.Stopping
+    internal fun restartSubscriptionIfRunning(): Boolean = restartSubscriptionWhenReady(runningOnly = true)
+
+    private fun dispatchRestart(action: String, subscriptionId: String? = null): Boolean {
+        val current = status.value.state
+        val serviceRunning = current == ProxyState.Running || current == ProxyState.Starting || current == ProxyState.Stopping
+        if (!serviceRunning && action != MishkaTunService.ACTION_RESTART) return false
+        val intent = buildServiceIntent(action).apply {
+            if (subscriptionId != null) putExtra(EXTRA_SUBSCRIPTION_ID, subscriptionId)
+            if (action != MishkaTunService.ACTION_RESTART) {
+                putExtra(MishkaTunService.EXTRA_RELOAD_REQUEST_NANOS, SystemClock.elapsedRealtimeNanos())
+            }
         }
         val handoffToken = TransitionWakeLock.holdHandoff(context, intent)
         try {
@@ -120,10 +119,37 @@ class ProxyServiceController(private val context: Context) {
             TransitionWakeLock.releaseHandoff(handoffToken)
             throw t
         }
+        return true
     }
 
     fun stop() {
         context.startService(buildServiceIntent(MishkaTunService.ACTION_STOP))
+    }
+
+    internal fun hasSavedTailscaleIdentity(): Boolean = TailscaleIdentity.isSaved(ProfileFileOps.getWorkDir(context))
+
+    internal suspend fun signOutTailscale(): Boolean = suspendCancellableCoroutine { continuation ->
+        val receiver = object : ResultReceiver(null) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                continuation.resume(resultCode == Activity.RESULT_OK)
+            }
+        }
+        val current = status.value.state
+        val serviceRunning = current == ProxyState.Running || current == ProxyState.Starting || current == ProxyState.Stopping
+        val intent = buildServiceIntent(MishkaTunService.ACTION_TAILSCALE_SIGN_OUT)
+            .putExtra(MishkaTunService.EXTRA_SIGN_OUT_RESULT, receiver)
+        val handoffToken = TransitionWakeLock.holdHandoff(context, intent)
+        try {
+            if (serviceRunning) {
+                context.startService(intent)
+            } else {
+                context.startForegroundService(intent)
+            }
+        } catch (t: Throwable) {
+            TransitionWakeLock.releaseHandoff(handoffToken)
+            Log.e(TAG, "Could not dispatch Tailscale sign-out", t)
+            continuation.resume(false)
+        }
     }
 
     /**
@@ -159,56 +185,24 @@ class ProxyServiceController(private val context: Context) {
         val id = resolveStartSubscriptionId() ?: return ExternalProxyOutcome.StartRejected
         if (!hasVpnPermission()) return ExternalProxyOutcome.NeedVpnPermission(id)
         if (action == ExternalProxyAction.Restart) {
-            restartValidated(id)
+            dispatchRestart(MishkaTunService.ACTION_RESTART)
             return ExternalProxyOutcome.Restarted
         }
         startValidated(id)
         return ExternalProxyOutcome.Started
     }
 
-    /**
-     * 「配置变了，代理在跑就重启让它生效」的统一入口。决策必须基于 [ProxyServiceBridge] 而非
-     * 调用方的 UI 标志——后者在启动窗口（约 10s）内仍是「未运行」，据此决策会漏掉重启，表现
-     * 成「界面已是新配置、代理仍跑旧的」。
-     *
-     * 过渡态直接重启会与 Service 内进行中的启动协程并发，故挂起等状态收敛：落到 Running 才补
-     * 一次，落到 Stopped / Error 就放弃——用户中途手动停了代理，不该被这次重启又拉起来。
-     */
-    @Synchronized
-    fun restartWhenReady(subscriptionId: String? = null) {
-        pendingRestartJob?.cancel()
-        pendingRestartJob = null
-        when (ProxyServiceBridge.state.value.state) {
-            ProxyState.Running -> restart(subscriptionId)
+    /** 按最新设置和当前订阅重新配置运行中的会话。 */
+    fun restartWhenReady(): Boolean = dispatchRestart(MishkaTunService.ACTION_RECONFIGURE)
 
-            ProxyState.Starting, ProxyState.Stopping -> {
-                val waitWakeLock = TransitionWakeLock.acquire(
-                    context,
-                    WAKELOCK_TAG_PENDING_RESTART,
-                    TransitionWakeLock.SERVICE_START_TIMEOUT_MS,
-                )
-                val job = scope.launch {
-                    val settled = ProxyServiceBridge.state.first {
-                        it.state != ProxyState.Starting && it.state != ProxyState.Stopping
-                    }
-                    if (settled.state != ProxyState.Running) return@launch
-                    // 这条协程不在任何 UI 宿主下，异常逸出会走默认 handler 打崩进程
-                    runCatching { restart(subscriptionId) }
-                        .onFailure { Log.e(TAG, "pending restart failed", it) }
-                }
-                job.invokeOnCompletion { waitWakeLock.releaseQuietly() }
-                pendingRestartJob = job
-            }
+    internal fun restartSubscriptionWhenReady(): Boolean = restartSubscriptionWhenReady(updatedProfileId = null)
 
-            ProxyState.Stopped, ProxyState.Error -> Unit
-        }
-    }
-
-    /** 重启的前提已消失（如订阅被删光、没有配置可切）时放弃挂起中的那次。 */
-    @Synchronized
-    fun cancelPendingRestart() {
-        pendingRestartJob?.cancel()
-        pendingRestartJob = null
+    private fun restartSubscriptionWhenReady(updatedProfileId: String? = null, runningOnly: Boolean = false): Boolean {
+        val current = status.value
+        val ready = current.state == ProxyState.Running || (!runningOnly && current.state == ProxyState.Starting)
+        if (!ready || current.standaloneTailscale) return false
+        if (subscriptionRestartTarget() == null || !hasVpnPermission()) return false
+        return dispatchRestart(MishkaTunService.ACTION_RESTART_SUBSCRIPTION, updatedProfileId)
     }
 
     /**
@@ -217,24 +211,41 @@ class ProxyServiceController(private val context: Context) {
      * active 判定收在这里而不是各调用方：前台手边是 DB、后台 Worker 只有 storage，两套判定源
      * 迟早会不一致。
      */
-    fun restartAfterProfileUpdate(uuid: String) {
-        if (storage.getString(StorageKeys.RESTART_AFTER_PROFILE_UPDATE, "true") != "true") return
-        if (uuid != storage.getString(StorageKeys.ACTIVE_PROFILE_UUID, "")) return
-        restartWhenReady(uuid)
+    fun restartAfterProfileUpdate(uuid: String): Boolean {
+        if (storage.getString(StorageKeys.RESTART_AFTER_PROFILE_UPDATE, "true") != "true") return false
+        if (!isActiveSubscription(uuid)) return false
+        return restartSubscriptionWhenReady(uuid)
+    }
+
+    internal fun connectTailscale() {
+        if (!canStartStandaloneTailscale()) return
+        when (status.value.state) {
+            ProxyState.Running, ProxyState.Starting -> restartWhenReady()
+            ProxyState.Stopping, ProxyState.Stopped, ProxyState.Error -> {
+                // 手动连接可排在 STOP 后；被动更新设置不能拉起已停止的会话。
+                val id = startableSessionId() ?: return
+                if (hasVpnPermission()) startValidated(id) else requestVpnPermission(id)
+            }
+        }
     }
 
     // 后台与系统恢复入口没有 Activity，不能自行弹出授权框。
-    internal fun prepareVpnStart(subscriptionId: String?): String? {
-        val id = resolveStartSubscriptionId(subscriptionId) ?: return null
+    internal fun prepareVpnStart(subscriptionId: String?): String? =
+        resolveStartSubscriptionId(subscriptionId)?.let(::authorizeVpnStart)
+
+    internal fun authorizeVpnStart(id: String): String? {
         if (hasVpnPermission()) return id
         rejectStart(context.getString(R.string.error_vpn_permission_required))
         return null
     }
 
     private fun resolveStartSubscriptionId(subscriptionId: String? = null): String? {
-        startableSubscriptionId(subscriptionId)?.let { return it }
-        rejectStart(context.getString(R.string.error_no_active_profile))
-        return null
+        val id = startableSessionId(subscriptionId)
+        // 忽略过期的仅 Tailscale 请求；rejectStart 会停止仍在运行的订阅。
+        if (id == null && subscriptionId != STANDALONE_ID) {
+            rejectStart(context.getString(R.string.error_no_active_profile))
+        }
+        return id
     }
 
     /**
@@ -259,11 +270,31 @@ class ProxyServiceController(private val context: Context) {
         storage.putString(StorageKeys.SERVICE_WAS_RUNNING, "false")
     }
 
-    /** 是否还有可启动的 active 订阅。无副作用，供「删光后该停还是该重启」这类决策使用。 */
-    fun hasStartableSubscription(): Boolean = startableSubscriptionId() != null
+    internal fun hasStartableSession(): Boolean = startableSessionId() != null
 
-    private fun startableSubscriptionId(subscriptionId: String? = null): String? {
-        val effective = subscriptionId
+    internal fun isTailscaleFeatureEnabled(): Boolean =
+        storage.getString(StorageKeys.TAILSCALE_FEATURE_ENABLED, "false") == "true"
+
+    internal fun canStartStandaloneTailscale(): Boolean =
+        isTailscaleFeatureEnabled() && storage.getString(StorageKeys.TAILSCALE_ENABLED, "false") == "true"
+
+    internal fun prefersStandaloneTailscale(): Boolean =
+        canStartStandaloneTailscale() && storage.getString(StorageKeys.TAILSCALE_ONLY, "false") == "true"
+
+    internal fun startableSessionId(subscriptionId: String? = null): String? = resolveVpnSessionId(
+        subscriptionId,
+        canStartStandaloneTailscale(),
+        storage.getString(StorageKeys.TAILSCALE_ONLY, "false") == "true",
+        ::startableSubscriptionId,
+    )
+
+    internal fun isActiveSubscription(id: String): Boolean = storage.getString(StorageKeys.ACTIVE_PROFILE_UUID, "") == id
+
+    internal fun subscriptionRestartTarget(): String? =
+        if (prefersStandaloneTailscale()) null else startableSubscriptionId()
+
+    internal fun startableSubscriptionId(subscriptionId: String? = null): String? {
+        val effective = subscriptionId?.takeIf { it.isNotEmpty() }
             ?: storage.getString(StorageKeys.ACTIVE_PROFILE_UUID, "").ifEmpty { null }
             ?: return null
         return effective.takeIf { ProfileFileOps.hasValidConfig(context, it) }
@@ -272,17 +303,22 @@ class ProxyServiceController(private val context: Context) {
     private fun buildServiceIntent(action: String): Intent =
         Intent(context, MishkaTunService::class.java).setAction(action)
 
-    // 由宿主 Activity（MainActivity）在 onCreate 注册后注入，替代已弃用的 startActivityForResult
-    private var vpnPermissionLauncher: ActivityResultLauncher<Intent>? = null
+    private var vpnPermissionLauncher: ((String) -> Unit)? = null
 
-    fun setVpnPermissionLauncher(launcher: ActivityResultLauncher<Intent>?) {
+    fun setVpnPermissionLauncher(launcher: ((String) -> Unit)?) {
         vpnPermissionLauncher = launcher
     }
 
-    fun requestVpnPermission() {
-        // prepare 返回 null 表示已授权，无需弹窗
-        val intent = VpnService.prepare(context) ?: return
-        vpnPermissionLauncher?.launch(intent)
+    fun requestVpnPermission(subscriptionId: String) {
+        vpnPermissionLauncher?.invoke(subscriptionId)
+    }
+
+    internal fun startAfterVpnPermission(subscriptionId: String) {
+        val state = status.value.state
+        if (state == ProxyState.Running || state == ProxyState.Starting) return
+        if (startableSessionId(subscriptionId) == subscriptionId && hasVpnPermission()) {
+            startValidated(subscriptionId)
+        }
     }
 
     // 设备重启后即使授权仍有效，也要调用 prepare 让系统重新选中本应用，否则 establish 会返回 null。
@@ -303,8 +339,7 @@ class ProxyServiceController(private val context: Context) {
             return
         }
 
-        // Stopping 可能是正在进行的后台重启/停止，不能在 onResume 时强行抹成 Stopped（会中断
-        // pendingRestartJob 并在界面闪现假停止态）；Service 销毁时 onDestroy 会负责发布终态。
+        // Stopping 可能属于重启过程，终态只能由服务发布。
         if (bridgeState == ProxyState.Stopping) {
             return
         }
@@ -316,22 +351,30 @@ class ProxyServiceController(private val context: Context) {
     }
 
     /**
-     * 冷启动时按用户设置自动连接。无可用订阅时静默返回——用户只是打开了 app，不该用错误 toast
-     * 打断；VPN 缺授权时弹系统授权框，授权回调（MainActivity 的 launcher）会重新发起启动。
+     * 冷启动没有可用会话时不打断用户；VPN 授权后再校验原会话能否启动。
      */
     private fun launchAutoConnect() {
-        val id = startableSubscriptionId() ?: return
-        val permissionIntent = VpnService.prepare(context)
-        if (permissionIntent == null) {
-            startValidated(id)
-        } else {
-            vpnPermissionLauncher?.launch(permissionIntent)
-        }
+        val id = startableSessionId() ?: return
+        if (hasVpnPermission()) startValidated(id) else requestVpnPermission(id)
     }
 
     companion object {
-        private const val WAKELOCK_TAG_PENDING_RESTART = "mishka:pending-restart"
         private const val TAG = "ProxyServiceController"
         const val EXTRA_SUBSCRIPTION_ID = "subscription_id"
+        internal const val STANDALONE_ID = "@tailscale"
+    }
+}
+
+internal inline fun resolveVpnSessionId(
+    requestedId: String?,
+    standaloneAvailable: Boolean,
+    standaloneOnly: Boolean,
+    subscription: (String?) -> String?,
+): String? {
+    val standalone = ProxyServiceController.STANDALONE_ID.takeIf { standaloneAvailable }
+    return when {
+        requestedId == ProxyServiceController.STANDALONE_ID -> standalone
+        standaloneOnly && standaloneAvailable -> standalone
+        else -> subscription(requestedId) ?: standalone
     }
 }

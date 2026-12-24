@@ -1,14 +1,14 @@
 package top.yukonga.mishka.data.backup
 
 import kotlinx.serialization.json.Json
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import top.yukonga.mishka.platform.StorageKeys
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import org.junit.Rule
-import org.junit.rules.TemporaryFolder
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -33,11 +33,62 @@ class BackupSnapshotTest {
         val prefs = mapOf(
             StorageKeys.THEME_PALETTE_STYLE to "Vibrant",
             StorageKeys.SERVICE_WAS_RUNNING to "true",
+            StorageKeys.TAILSCALE_AUTH_KEY to "private-auth-key",
             StorageKeys.WEBDAV_PASSWORD to "private",
         )
 
-        assertEquals(mapOf(StorageKeys.THEME_PALETTE_STYLE to "Vibrant"), BackupManager.portableStringPrefs(prefs))
+        assertEquals(
+            tailscaleDefaults + (StorageKeys.THEME_PALETTE_STYLE to "Vibrant"),
+            BackupManager.portableStringPrefs(prefs),
+        )
     }
+
+    @Test
+    fun tailscalePreferenceSurvivesArchiveRoundTripWithoutSignInCredentials() {
+        val stored = mapOf(
+            StorageKeys.TAILSCALE_ENABLED to "true",
+            StorageKeys.TAILSCALE_EXIT_NODE to "home.example.ts.net",
+            StorageKeys.TAILSCALE_AUTH_KEY to "private-auth-key",
+        )
+        val archive = archive(snapshot().copy(stringPrefs = BackupManager.portableStringPrefs(stored)))
+
+        val restored = BackupManager.extractToStaging(archive, folder.newFolder())
+
+        assertEquals(tailscaleDefaults + (stored - StorageKeys.TAILSCALE_AUTH_KEY), restored.stringPrefs)
+    }
+
+    @Test
+    fun newBackupResetsTargetTailscaleOverridesWithoutChangingLegacyPartialRestore() {
+        val existing = mapOf(
+            StorageKeys.TAILSCALE_ONLY to "true",
+            StorageKeys.TAILSCALE_EXIT_NODE to "old.example.ts.net",
+            StorageKeys.TAILSCALE_MAGIC_DNS_SUFFIX to "old.example.net",
+            StorageKeys.TAILSCALE_ACCEPT_ROUTES to "false",
+        )
+        val source = mapOf(StorageKeys.TAILSCALE_FEATURE_ENABLED to "true", StorageKeys.TAILSCALE_ENABLED to "true")
+        val legacy = snapshot().copy(stringPrefs = source)
+        val current = snapshot().copy(stringPrefs = BackupManager.portableStringPrefs(source))
+
+        val restoredLegacy = BackupManager.extractToStaging(archive(legacy), folder.newFolder())
+        val restoredCurrent = BackupManager.extractToStaging(archive(current), folder.newFolder())
+
+        assertEquals(existing + source, existing + restoredLegacy.stringPrefs)
+        assertEquals(tailscaleDefaults + source, existing + restoredCurrent.stringPrefs)
+    }
+
+    private val tailscaleDefaults = mapOf(
+        StorageKeys.TAILSCALE_FEATURE_ENABLED to "false",
+        StorageKeys.TAILSCALE_ENABLED to "false",
+        StorageKeys.TAILSCALE_ONLY to "false",
+        StorageKeys.TAILSCALE_HOSTNAME to "",
+        StorageKeys.TAILSCALE_CONTROL_URL to "",
+        StorageKeys.TAILSCALE_ACCEPT_ROUTES to "true",
+        StorageKeys.TAILSCALE_EXIT_NODE to "",
+        StorageKeys.TAILSCALE_EXIT_NODE_ALLOW_LAN to "false",
+        StorageKeys.TAILSCALE_UDP to "true",
+        StorageKeys.TAILSCALE_ROUTES to "",
+        StorageKeys.TAILSCALE_MAGIC_DNS_SUFFIX to "ts.net",
+    )
 
     @Test
     fun misspelledPendingTreeIsRejectedBeforeRestoreCanPublish() {

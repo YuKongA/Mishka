@@ -7,16 +7,25 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/metacubex/mihomo/adapter/outbound"
 )
 
 var errSystemDNSUnsupported = errors.New("system DNS updates require Android with the cmfa build tag")
 
+type physicalNetwork struct {
+	handle        int64
+	interfaceName string
+	gateway       string // 逗号分隔；IPv6 网关变化也算物理路径切换。
+}
+
 var systemDNSState struct {
 	sync.Mutex
-	version       uint64
-	initialized   bool
-	servers       []string
-	networkHandle int64
+	version        uint64
+	initialized    bool
+	servers        []string
+	network        physicalNetwork
+	networkUpdates chan struct{}
 }
 
 // DNS 服务器只能是数字地址；此处解析主机名会反过来依赖尚未初始化的系统 DNS。
@@ -38,7 +47,7 @@ func networkVersion() uint64 {
 	return systemDNSState.version
 }
 
-func updateNetwork(servers []string, networkHandle int64, initialVersion *uint64) error {
+func updateNetwork(servers []string, network physicalNetwork, initialVersion *uint64) error {
 	parsed, err := parseSystemDNS(servers)
 	if err != nil {
 		return err
@@ -51,26 +60,43 @@ func updateNetwork(servers []string, networkHandle int64, initialVersion *uint64
 	if initialVersion != nil && systemDNSState.version != *initialVersion {
 		return nil
 	}
-	if systemDNSState.initialized && systemDNSState.networkHandle == networkHandle && slices.Equal(systemDNSState.servers, parsed) {
-		systemDNSState.version++
-		return nil
+	initialized := systemDNSState.initialized
+	pathChanged := !initialized || systemDNSState.network != network
+	if pathChanged || !slices.Equal(systemDNSState.servers, parsed) {
+		if err := applySystemDNS(parsed); err != nil {
+			return err
+		}
+		systemDNSState.servers = parsed
 	}
-	if err := applySystemDNS(parsed); err != nil {
-		return err
+	if pathChanged {
+		applyPhysicalNetwork(network)
+		systemDNSState.network = network
+		// JNI 线程不能等待套接字重新绑定。
+		select {
+		case systemDNSState.networkUpdates <- struct{}{}:
+		default:
+		}
+		if initialized {
+			closeTrackedConnections()
+		}
 	}
-	if systemDNSState.initialized && systemDNSState.networkHandle != networkHandle {
-		closeTrackedConnections()
-	}
-	systemDNSState.networkHandle = networkHandle
-	systemDNSState.servers = parsed
 	systemDNSState.initialized = true
 	systemDNSState.version++
 	return nil
 }
 
-func updateSystemDNSCommaList(value string, handle int64) error {
-	if value == "" {
-		return updateNetwork(nil, handle, nil)
+func watchManagedNetwork(node *outbound.Tailscale) {
+	updates := make(chan struct{}, 1)
+	systemDNSState.Lock()
+	systemDNSState.networkUpdates = updates
+	systemDNSState.Unlock()
+	node.SetManagedNetworkChanges(updates)
+}
+
+func updateSystemDNSCommaList(value string, network physicalNetwork) error {
+	var servers []string
+	if value != "" {
+		servers = strings.Split(value, ",")
 	}
-	return updateNetwork(strings.Split(value, ","), handle, nil)
+	return updateNetwork(servers, network, nil)
 }

@@ -16,6 +16,7 @@ typedef struct
     int (*protect)(uintptr_t, int);
     int (*lookup)(uintptr_t, int, const char *, const char *, char *, int);
     void (*startup)(uintptr_t, int, const char *, int, int, int);
+    void (*tailscale)(uintptr_t, int, const char *, int);
 } vpn_callbacks;
 
 typedef struct
@@ -26,6 +27,7 @@ typedef struct
     jmethodID owner_uid;
     jmethodID package_name;
     jmethodID startup;
+    jmethodID tailscale;
     vpn_callbacks callbacks;
 } vpn_session;
 
@@ -129,6 +131,25 @@ static void report_startup(uintptr_t instance, int stage, const char *detail, in
         (*s->vm)->DetachCurrentThread(s->vm);
 }
 
+static void report_tailscale(uintptr_t instance, int phase, const char *detail, int size)
+{
+    vpn_session *s = (vpn_session *)instance;
+    int attached;
+    JNIEnv *env = callback_env(s->vm, &attached);
+    if (!env)
+        return;
+    jbyteArray text = size > 0 ? (*env)->NewByteArray(env, size) : NULL;
+    if (text)
+        (*env)->SetByteArrayRegion(env, text, 0, size, (const jbyte *)detail);
+    if (!clear_exception(env))
+        (*env)->CallVoidMethod(env, s->platform, s->tailscale, phase, text);
+    clear_exception(env);
+    if (text)
+        (*env)->DeleteLocalRef(env, text);
+    if (attached)
+        (*s->vm)->DetachCurrentThread(s->vm);
+}
+
 static void release_session(JNIEnv *env, vpn_session *s)
 {
     if (s->platform)
@@ -179,7 +200,10 @@ Java_top_yukonga_mishka_service_EmbeddedVpnNative_start(JNIEnv *env, jobject sel
     s->startup = (*env)->GetMethodID(env, cls, "reportStartup", "(I[BII)V");
     if (!s->startup)
         goto failed;
-    s->callbacks = (vpn_callbacks){(uintptr_t)s, protect_socket, lookup_owner, report_startup};
+    s->tailscale = (*env)->GetMethodID(env, cls, "reportTailscale", "(I[B)V");
+    if (!s->tailscale)
+        goto failed;
+    s->callbacks = (vpn_callbacks){(uintptr_t)s, protect_socket, lookup_owner, report_startup, report_tailscale};
     // JNI modified UTF-8 无法透传代理名中的非 BMP 字符。用 Java 的标准 UTF-8 编码。
     jclass str = (*env)->FindClass(env, "java/lang/String");
     if (!str)
@@ -250,6 +274,37 @@ Java_top_yukonga_mishka_service_EmbeddedVpnNative_stop(JNIEnv *env, jobject self
         active = NULL;
     }
     pthread_mutex_unlock(&lifecycle);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_top_yukonga_mishka_service_EmbeddedVpnNative_prepareTailscaleProbe(JNIEnv *env, jobject self, jlong token)
+{
+    return mishkaPrepareTailscaleProbe(token) != 0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_top_yukonga_mishka_service_EmbeddedVpnNative_runTailscaleProbe(JNIEnv *env, jobject self, jlong token, jbyteArray id, jbyteArray address)
+{
+    jsize idSize = (*env)->GetArrayLength(env, id);
+    jsize addressSize = (*env)->GetArrayLength(env, address);
+    jbyte *idBytes = (*env)->GetByteArrayElements(env, id, NULL);
+    if (!idBytes)
+        return -1;
+    jbyte *addressBytes = (*env)->GetByteArrayElements(env, address, NULL);
+    if (!addressBytes) {
+        (*env)->ReleaseByteArrayElements(env, id, idBytes, JNI_ABORT);
+        return -1;
+    }
+    jlong result = mishkaRunTailscaleProbe(token, (char *)idBytes, idSize, (char *)addressBytes, addressSize);
+    (*env)->ReleaseByteArrayElements(env, address, addressBytes, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, id, idBytes, JNI_ABORT);
+    return result;
+}
+
+JNIEXPORT void JNICALL
+Java_top_yukonga_mishka_service_EmbeddedVpnNative_cancelTailscaleProbe(JNIEnv *env, jobject self, jlong token)
+{
+    mishkaCancelTailscaleProbe(token);
 }
 
 JNIEXPORT jint JNICALL

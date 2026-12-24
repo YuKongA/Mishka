@@ -37,6 +37,7 @@ import top.yukonga.mishka.viewmodel.NetworkSettingsViewModel
 import top.yukonga.mishka.viewmodel.ProviderViewModel
 import top.yukonga.mishka.viewmodel.ProxyViewModel
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
+import top.yukonga.mishka.viewmodel.TailscaleSettingsViewModel
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -52,6 +53,7 @@ fun App(
     connectionViewModel: ConnectionViewModel? = null,
     dnsQueryViewModel: DnsQueryViewModel? = null,
     networkSettingsViewModel: NetworkSettingsViewModel? = null,
+    tailscaleSettingsViewModel: TailscaleSettingsViewModel? = null,
     metaSettingsViewModel: MetaSettingsViewModel? = null,
     externalControlViewModel: ExternalControlViewModel? = null,
     automationViewModel: AutomationViewModel? = null,
@@ -102,6 +104,7 @@ fun App(
                     connectionViewModel = connectionViewModel,
                     dnsQueryViewModel = dnsQueryViewModel,
                     networkSettingsViewModel = networkSettingsViewModel,
+                    tailscaleSettingsViewModel = tailscaleSettingsViewModel,
                     metaSettingsViewModel = metaSettingsViewModel,
                     externalControlViewModel = externalControlViewModel,
                     automationViewModel = automationViewModel,

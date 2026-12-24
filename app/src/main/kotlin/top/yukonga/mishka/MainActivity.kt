@@ -42,6 +42,7 @@ import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProxyServiceController
 import top.yukonga.mishka.platform.StorageKeys
 import top.yukonga.mishka.platform.WifiPolicyController
+import top.yukonga.mishka.service.VpnPermissionActivity
 import top.yukonga.mishka.ui.theme.ThemeConfig
 import top.yukonga.mishka.ui.theme.readThemeConfig
 import top.yukonga.mishka.ui.theme.resolveIsDark
@@ -58,6 +59,7 @@ import top.yukonga.mishka.viewmodel.NetworkSettingsViewModel
 import top.yukonga.mishka.viewmodel.ProviderViewModel
 import top.yukonga.mishka.viewmodel.ProxyViewModel
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
+import top.yukonga.mishka.viewmodel.TailscaleSettingsViewModel
 
 private const val STATE_DEEPLINK_NONCE = "deeplink_nonce"
 
@@ -72,13 +74,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var connectionViewModel: ConnectionViewModel
     private lateinit var dnsQueryViewModel: DnsQueryViewModel
     private lateinit var networkSettingsViewModel: NetworkSettingsViewModel
+    private lateinit var tailscaleSettingsViewModel: TailscaleSettingsViewModel
     private lateinit var metaSettingsViewModel: MetaSettingsViewModel
     private lateinit var externalControlViewModel: ExternalControlViewModel
     private lateinit var automationViewModel: AutomationViewModel
     private lateinit var appProxyViewModel: AppProxyViewModel
     private lateinit var filePicker: FilePicker
     private lateinit var scanQrLauncher: ActivityResultLauncher<ScannerConfig>
-    private lateinit var vpnPermissionLauncher: ActivityResultLauncher<Intent>
     private lateinit var wifiPermissionLauncher: ActivityResultLauncher<Array<String>>
     private var qrResultCallback: ((String?) -> Unit)? = null
     private var wifiPermissionCallback: ((Boolean) -> Unit)? = null
@@ -167,14 +169,8 @@ class MainActivity : ComponentActivity() {
         }
         top.yukonga.mishka.ui.platform.IconDiskCache.init(this)
         serviceController = get()
-        // VPN 授权走 Activity Result API：MainActivity 注册 launcher，由 ProxyServiceController 触发，
-        // 授权通过后回调里重新 startProxy（此时已持权限，直接拉起 Service）
-        vpnPermissionLauncher = registerForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
-        ) { result ->
-            if (result.resultCode == RESULT_OK) {
-                homeViewModel.startProxy()
-            }
+        serviceController.setVpnPermissionLauncher { subscriptionId ->
+            startActivity(VpnPermissionActivity.createIntent(this, subscriptionId))
         }
         wifiPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
@@ -183,7 +179,6 @@ class MainActivity : ComponentActivity() {
             wifiPermissionCallback?.invoke(granted)
             wifiPermissionCallback = null
         }
-        serviceController.setVpnPermissionLauncher(vpnPermissionLauncher)
         filePicker = FilePicker(this)
         val wifiPolicyController: WifiPolicyController = get()
         // Wi-Fi 策略 reconcile：备份恢复/force-stop 后 pref 与组件位、服务状态脱节，按 pref 幂等拉起
@@ -205,6 +200,7 @@ class MainActivity : ComponentActivity() {
         connectionViewModel = get()
         dnsQueryViewModel = get()
         networkSettingsViewModel = get()
+        tailscaleSettingsViewModel = get()
         metaSettingsViewModel = get()
         externalControlViewModel = get()
         automationViewModel = get()
@@ -246,6 +242,7 @@ class MainActivity : ComponentActivity() {
                 connectionViewModel = connectionViewModel,
                 dnsQueryViewModel = dnsQueryViewModel,
                 networkSettingsViewModel = networkSettingsViewModel,
+                tailscaleSettingsViewModel = tailscaleSettingsViewModel,
                 metaSettingsViewModel = metaSettingsViewModel,
                 externalControlViewModel = externalControlViewModel,
                 automationViewModel = automationViewModel,
@@ -396,8 +393,7 @@ class MainActivity : ComponentActivity() {
         homeViewModel.setUiVisible(true)
     }
 
-    // controller 是 Koin single 随进程存活，不解绑就一直强引用已销毁的 Activity 与整棵
-    // Compose 树；此后再调 requestVpnPermission 还会撞 unregistered launcher 异常
+    // Controller 与进程同寿，销毁时解除它对 Activity 的引用。
     override fun onDestroy() {
         serviceController.setVpnPermissionLauncher(null)
         super.onDestroy()

@@ -56,8 +56,9 @@ object MishkaCoreBridge {
     }
 
     fun updateSystemDns(network: PhysicalNetwork) {
-        val result = nativeUpdateSystemDns(network.handle, network.servers.joinToString(","))
-            ?: throw MishkaCoreError("native returned empty system DNS result")
+        val result = nativeUpdateSystemDns(
+            network.handle, network.servers.joinToString(","), network.interfaceName, network.gateway,
+        ) ?: throw MishkaCoreError("native returned empty system DNS result")
         if (result.startsWith("error:")) throw MishkaCoreError(result.removePrefix("error:").trim())
         if (result != "ok") throw MishkaCoreError("invalid system DNS result: $result")
     }
@@ -147,7 +148,12 @@ object MishkaCoreBridge {
     private external fun nativeCoreInit(homeDir: String, userAgent: String)
 
     @JvmStatic
-    private external fun nativeUpdateSystemDns(networkHandle: Long, servers: String): String?
+    private external fun nativeUpdateSystemDns(
+        networkHandle: Long,
+        servers: String,
+        interfaceName: String,
+        gateway: String,
+    ): String?
 
     @JvmStatic
     private external fun nativeFetchAndValid(

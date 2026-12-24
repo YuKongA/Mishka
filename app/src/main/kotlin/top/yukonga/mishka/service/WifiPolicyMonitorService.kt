@@ -80,6 +80,7 @@ class WifiPolicyMonitorService : Service() {
         registerNetworkCallback()
         scope.launch {
             ProxyServiceBridge.state.collect { status ->
+                if (status.standaloneTailscale) dropPendingModeRestart()
                 when (status.state) {
                     ProxyState.Running ->
                         if (!consumePendingModeRestart()) scheduleEvaluate(delayMs = 0)
@@ -298,7 +299,12 @@ class WifiPolicyMonitorService : Service() {
     }
 
     private fun restartOrQueueModeRestart(mode: String, notificationResId: Int?): Boolean {
-        when (ProxyServiceBridge.state.value.state) {
+        val status = ProxyServiceBridge.state.value
+        if (status.standaloneTailscale) {
+            dropPendingModeRestart()
+            return false
+        }
+        when (status.state) {
             ProxyState.Running -> {
                 dropPendingModeRestart()
                 return restartRunningServiceForWifiMode(mode)
@@ -335,9 +341,7 @@ class WifiPolicyMonitorService : Service() {
     }
 
     private fun restartRunningServiceForWifiMode(mode: String): Boolean {
-        val status = ProxyServiceBridge.state.value
-        if (status.state != ProxyState.Running) return false
-        if (!controller.restart()) return false
+        if (!controller.restartSubscriptionIfRunning()) return false
         Log.i(TAG, "Restarted service for Wi-Fi policy mode=${mode.ifEmpty { "user" }}")
         return true
     }

@@ -6,7 +6,7 @@ import android.os.SystemClock
 import top.yukonga.mishka.service.RuntimeOverrideBuilder
 import java.net.NetworkInterface
 
-enum class NetworkAddressType { Unknown, Tun }
+enum class NetworkAddressType { Unknown, Tun, Tailscale }
 
 data class NetworkInfoData(
     val localIp: String = "--",

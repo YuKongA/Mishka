@@ -393,6 +393,8 @@ class BackupManager(
 
         internal fun portableStringPrefs(prefs: Map<String, Any?>): Map<String, String> = buildMap {
             for ((key, value) in prefs) if (key in STRING_PREFS && value is String) put(key, value)
+            // 恢复只覆盖归档中存在的键；新归档须显式记录缺省值。
+            for ((key, default) in TAILSCALE_PREF_DEFAULTS) if (key !in this) put(key, default)
         }
 
         private fun transientCacheEntry(name: String) = name == ".mishka" || name.startsWith(".prepare-")
@@ -402,6 +404,19 @@ class BackupManager(
 
         // 只备份可跨设备恢复的偏好；允许列表同时限定键和值类型。
         private val SET_PREFS = setOf(StorageKeys.WIFI_POLICY_SSIDS, StorageKeys.APP_PROXY_PACKAGES)
+        private val TAILSCALE_PREF_DEFAULTS = mapOf(
+            StorageKeys.TAILSCALE_FEATURE_ENABLED to "false",
+            StorageKeys.TAILSCALE_ENABLED to "false",
+            StorageKeys.TAILSCALE_ONLY to "false",
+            StorageKeys.TAILSCALE_HOSTNAME to "",
+            StorageKeys.TAILSCALE_CONTROL_URL to "",
+            StorageKeys.TAILSCALE_ACCEPT_ROUTES to "true",
+            StorageKeys.TAILSCALE_EXIT_NODE to "",
+            StorageKeys.TAILSCALE_EXIT_NODE_ALLOW_LAN to "false",
+            StorageKeys.TAILSCALE_UDP to "true",
+            StorageKeys.TAILSCALE_ROUTES to "",
+            StorageKeys.TAILSCALE_MAGIC_DNS_SUFFIX to "ts.net",
+        )
         private val STRING_PREFS = setOf(
             StorageKeys.ACTIVE_PROFILE_UUID, StorageKeys.ACTIVE_PROFILE_NAME,
             StorageKeys.AUTO_CONNECT_ON_LAUNCH, StorageKeys.SUBSCRIPTION_UPDATE_VIA_PROXY,
@@ -409,7 +424,8 @@ class BackupManager(
             StorageKeys.WIFI_POLICY_ACTION, StorageKeys.WIFI_POLICY_NOTIFY_SWITCH,
             StorageKeys.WIFI_POLICY_HIDE_MONITOR_NOTIFICATION, StorageKeys.VPN_BYPASS_PRIVATE_NETWORK,
             StorageKeys.VPN_ALLOW_BYPASS, StorageKeys.VPN_DNS_HIJACKING, StorageKeys.VPN_SYSTEM_PROXY,
-            StorageKeys.VPN_ALLOW_IPV6, StorageKeys.EXTERNAL_CONTROL_ALLOWED, StorageKeys.APP_FUNCTIONS_ENABLED,
+            StorageKeys.VPN_ALLOW_IPV6,
+            StorageKeys.EXTERNAL_CONTROL_ALLOWED, StorageKeys.APP_FUNCTIONS_ENABLED,
             StorageKeys.APP_PROXY_MODE,
             StorageKeys.PROXY_NODE_SORT_OPTION, StorageKeys.PROXY_GROUP_SHOW_ICONS, StorageKeys.PROXY_NODE_SINGLE_COLUMN,
             StorageKeys.DARK_MODE, StorageKeys.THEME_PURE_BLACK, StorageKeys.THEME_MONET, StorageKeys.THEME_PALETTE_STYLE,
@@ -417,6 +433,6 @@ class BackupManager(
             StorageKeys.THEME_FLOATING_BOTTOM_BAR_STYLE, StorageKeys.THEME_PAGER_GESTURE_MODE,
             StorageKeys.THEME_DENSITY_SCALE, StorageKeys.NAV_RAIL_EXPANDED, StorageKeys.DYNAMIC_NOTIFICATION,
             StorageKeys.PREDICTIVE_BACK, StorageKeys.SWIPE_DISMISS, StorageKeys.HIDE_TASK_CARD,
-        )
+        ) + TAILSCALE_PREF_DEFAULTS.keys
     }
 }

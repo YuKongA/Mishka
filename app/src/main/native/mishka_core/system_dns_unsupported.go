@@ -6,3 +6,5 @@ package main
 func applySystemDNS(servers []string) error {
 	return errSystemDNSUnsupported
 }
+
+func applyPhysicalNetwork(physicalNetwork) {}

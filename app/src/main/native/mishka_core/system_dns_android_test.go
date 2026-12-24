@@ -89,7 +89,7 @@ func TestAndroidSystemDNSLifecycle(t *testing.T) {
 	previousSystem := resolver.SystemResolver
 	systemDNSState.Lock()
 	previousServers := slices.Clone(systemDNSState.servers)
-	previousHandle := systemDNSState.networkHandle
+	previousNetwork := systemDNSState.network
 	previousInitialized := systemDNSState.initialized
 	systemDNSState.Unlock()
 	t.Cleanup(func() {
@@ -97,7 +97,8 @@ func TestAndroidSystemDNSLifecycle(t *testing.T) {
 		dns.UpdateSystemDNS(previousServers)
 		dns.FlushCacheWithDefaultResolver()
 		systemDNSState.servers = previousServers
-		systemDNSState.networkHandle = previousHandle
+		applyPhysicalNetwork(previousNetwork)
+		systemDNSState.network = previousNetwork
 		systemDNSState.initialized = previousInitialized
 		systemDNSState.Unlock()
 		resolver.DefaultResolver = previousDefault
@@ -147,37 +148,37 @@ func TestAndroidSystemDNSLifecycle(t *testing.T) {
 			}
 		}
 	}
-	if err := updateSystemDNSCommaList("", 1); err != nil {
+	if err := updateSystemDNSCommaList("", physicalNetwork{handle: 1}); err != nil {
 		t.Fatal(err)
 	}
 	assertEmpty("empty.mishka.invalid")
-	if err := updateSystemDNSCommaList(first, 1); err != nil {
+	if err := updateSystemDNSCommaList(first, physicalNetwork{handle: 1}); err != nil {
 		t.Fatal(err)
 	}
 	const cached = "cached.mishka.invalid"
 	assertAnswer(cached, "192.0.2.10")
 
 	for i, malformed := range []string{"dns.example:53", "127.0.0.1:0", first + ",not-an-address"} {
-		if err := updateSystemDNSCommaList(malformed, 2); err == nil {
+		if err := updateSystemDNSCommaList(malformed, physicalNetwork{handle: 2}); err == nil {
 			t.Fatal("malformed network snapshot accepted")
 		}
 		assertAnswer(fmt.Sprintf("malformed-%d.mishka.invalid", i), "192.0.2.10")
 	}
-	if err := updateSystemDNSCommaList(first+",bad", 1); err == nil {
+	if err := updateSystemDNSCommaList(first+",bad", physicalNetwork{handle: 1}); err == nil {
 		t.Fatal("malformed comma list was accepted")
 	}
 	assertAnswer("malformed-comma.mishka.invalid", "192.0.2.10")
 
 	initialVersion := networkVersion()
-	if err := updateSystemDNSCommaList(second, 2); err != nil {
+	if err := updateSystemDNSCommaList(second, physicalNetwork{handle: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if err := updateNetwork([]string{first}, 1, &initialVersion); err != nil {
+	if err := updateNetwork([]string{first}, physicalNetwork{handle: 1}, &initialVersion); err != nil {
 		t.Fatal(err)
 	}
 	// 四类消费者复用相同域名，独立直连缓存也必须立刻读到新网络的答案。
 	assertAnswer(cached, "192.0.2.20")
-	if err := updateSystemDNSCommaList("", 3); err != nil {
+	if err := updateSystemDNSCommaList("", physicalNetwork{handle: 3}); err != nil {
 		t.Fatal(err)
 	}
 	assertEmpty(cached)
@@ -238,7 +239,7 @@ rules: ['MATCH,DIRECT']
 	}
 	server := startLocalSystemDNSServer(t, "192.0.2.42")
 	updated := make(chan error, 1)
-	go func() { updated <- updateSystemDNSCommaList(server, 42) }()
+	go func() { updated <- updateSystemDNSCommaList(server, physicalNetwork{handle: 42}) }()
 	select {
 	case err := <-updated:
 		if err != nil {

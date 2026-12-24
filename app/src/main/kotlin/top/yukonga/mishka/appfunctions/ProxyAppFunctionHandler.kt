@@ -16,7 +16,6 @@ import top.yukonga.mishka.platform.ExternalProxyAction
 import top.yukonga.mishka.platform.ExternalProxyOutcome
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProxyServiceController
-import top.yukonga.mishka.platform.ProxyState
 import top.yukonga.mishka.platform.StorageKeys
 import top.yukonga.mishka.viewmodel.AppProxyMode
 import top.yukonga.mishka.viewmodel.AppProxyViewModel
@@ -66,7 +65,7 @@ internal class ProxyAppFunctionHandler(
             )
 
             ExternalProxyOutcome.StartRejected -> throw AppFunctionElementNotFoundException(
-                "No subscription profile is available. Import or select a subscription first.",
+                "No subscription profile or Tailscale session is available. Import a subscription or enable Tailscale first.",
             )
 
             is ExternalProxyOutcome.NeedVpnPermission -> ProxyActionResult(
@@ -105,7 +104,7 @@ internal class ProxyAppFunctionHandler(
         }
         overrideStore.update { it.copy(mode = normalized) }
         storage.putString(StorageKeys.WIFI_POLICY_RUNTIME_MODE, "")
-        serviceController.restartWhenReady()
+        serviceController.restartSubscriptionWhenReady()
         buildProxyStatus(overrideMode = normalized)
     }
 
@@ -180,11 +179,8 @@ internal class ProxyAppFunctionHandler(
             storage.putStringSet(StorageKeys.APP_PROXY_PACKAGES, nextPackages)
             appProxyViewModel.syncExternalConfig(targetMode, nextPackages)
         }
-        val wasActive = serviceController.status.value.state in ACTIVE_STATES
-        if (changed && wasActive) {
-            serviceController.restartWhenReady()
-        }
-        AppProxyConfig(targetMode.toWireValue(), nextPackages.sorted(), changed && wasActive)
+        val restartScheduled = changed && serviceController.restartWhenReady()
+        AppProxyConfig(targetMode.toWireValue(), nextPackages.sorted(), restartScheduled)
     }
 
     suspend fun listProxyGroups(): List<ProxyGroupSummary> = withContext(Dispatchers.IO) {
@@ -304,12 +300,13 @@ internal class ProxyAppFunctionHandler(
     }
 
     private suspend fun buildProxyStatus(overrideMode: String? = null): ProxyStatus {
-        val effectiveMode = overrideMode
+        val session = serviceController.status.value
+        val effectiveMode = if (session.standaloneTailscale) "rule" else overrideMode
             ?: storage.getString(StorageKeys.WIFI_POLICY_RUNTIME_MODE, "").takeIf(String::isNotBlank)
             ?: overrideStore.load().mode?.takeIf(String::isNotBlank)
             ?: connectionManager.repository.value?.getConfig()?.getOrNull()?.mode.orEmpty()
         return ProxyStatus(
-            state = serviceController.status.value.state.name.lowercase(),
+            state = session.state.name.lowercase(),
             routingMode = effectiveMode,
             activeProfileName = storage.getString(StorageKeys.ACTIVE_PROFILE_NAME, ""),
             vpnPermissionGranted = serviceController.hasVpnPermission(),
@@ -343,6 +340,5 @@ internal class ProxyAppFunctionHandler(
     private companion object {
         val VALID_ROUTING_MODES = setOf("rule", "global", "direct")
         val VALID_UPDATE_ACTIONS = setOf("replace", "add", "remove")
-        val ACTIVE_STATES = setOf(ProxyState.Running, ProxyState.Starting)
     }
 }

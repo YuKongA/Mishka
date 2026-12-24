@@ -61,12 +61,54 @@ object StatusColors {
     @ReadOnlyComposable
     fun runStateContainer(state: RunState): Color {
         val isDark = LocalAppDarkMode.current
+        val useMonet = LocalAppMonetEnabled.current
         return when (state) {
-            RunState.Running if LocalAppMonetEnabled.current -> MiuixTheme.colorScheme.secondaryContainerVariant
+            RunState.Running if useMonet -> MiuixTheme.colorScheme.secondaryContainerVariant
             RunState.Running -> if (isDark) Color(0xFF1A3825) else Color(0xFFDFFAE4)
             RunState.Pending -> if (isDark) Color(0xFF3A3420) else Color(0xFFFFF8E1)
-            RunState.Stopped if LocalAppMonetEnabled.current -> MiuixTheme.colorScheme.errorContainer
+            RunState.Stopped if useMonet -> MiuixTheme.colorScheme.errorContainer
             RunState.Stopped -> if (isDark) Color(0xFF3A2020) else Color(0xFFFDE8E8)
+        }
+    }
+
+    @Composable
+    @ReadOnlyComposable
+    fun onlineBadge(): ActionPalette = ActionPalette(
+        container = runStateContainer(RunState.Running),
+        content = when {
+            LocalAppMonetEnabled.current -> MiuixTheme.colorScheme.onSecondaryContainerVariant
+            LocalAppDarkMode.current -> Green300Dark
+            else -> Green800Light
+        },
+    )
+
+    @Composable
+    @ReadOnlyComposable
+    fun powerButton(state: RunState): ActionPalette {
+        val isDark = LocalAppDarkMode.current
+        val useMonet = LocalAppMonetEnabled.current
+        val colors = MiuixTheme.colorScheme
+        return when (state) {
+            RunState.Running if useMonet -> ActionPalette(
+                container = colors.secondaryContainerVariant,
+                content = colors.onSecondaryContainerVariant,
+            )
+            RunState.Running -> ActionPalette(
+                container = if (isDark) Color(0xFF2D5039) else Color(0xFFCEE8D4),
+                content = if (isDark) Color(0xFFAAE0B2) else Green800Light,
+            )
+            RunState.Pending -> ActionPalette(
+                container = if (isDark) Color(0xFF554827) else Color(0xFFF4E5B9),
+                content = if (isDark) Color(0xFFF3D689) else Color(0xFF755818),
+            )
+            RunState.Stopped if useMonet -> ActionPalette(
+                container = colors.errorContainer,
+                content = colors.onErrorContainer,
+            )
+            RunState.Stopped -> ActionPalette(
+                container = if (isDark) Color(0xFF593538) else Color(0xFFF3D2D2),
+                content = if (isDark) Color(0xFFFFB9BA) else Color(0xFF983B3E),
+            )
         }
     }
 
@@ -127,6 +169,7 @@ object StatusColors {
     // —— 内部调色板。色值是手挑的，名字里的色阶只是记号，与 Material 官方色阶并不逐一对应 ——
     private val Green300Dark = Color(0xFF81C784)
     private val Green600Light = Color(0xFF4CAF50)
+    private val Green800Light = Color(0xFF306342)
     private val Amber300Dark = Color(0xFFF9A825)
     private val Amber700Light = Color(0xFFFFB300)
     private val Red300Dark = Color(0xFFEF9A9A)

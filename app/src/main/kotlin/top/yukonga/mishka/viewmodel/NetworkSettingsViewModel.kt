@@ -50,6 +50,7 @@ data class NetworkSettingsUiState(
     val bindAddress: String? = null,
     val logLevel: String? = null,
     val dns: DnsOverride? = null,
+    val tunStack: String? = null,
 )
 
 private fun ConfigurationOverride.toNetworkUi() = NetworkSettingsUiState(
@@ -61,4 +62,5 @@ private fun ConfigurationOverride.toNetworkUi() = NetworkSettingsUiState(
     bindAddress = bindAddress,
     logLevel = logLevel,
     dns = dns,
+    tunStack = tun?.stack,
 )

@@ -226,7 +226,7 @@
 +
 +// AwaitStartupEgress follows the rule-selected groups before the homepage starts timing.
 +func AwaitStartupEgress(ctx context.Context, metadata *C.Metadata) {
-+	proxy, _, err := resolveMetadata(metadata)
++	proxy, _, _, err := resolveMetadata(metadata)
 +	if err != nil {
 +		return
 +	}

@@ -1,17 +1,16 @@
 package top.yukonga.mishka.service
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import top.yukonga.mishka.platform.ProxyServiceController
 
-/**
- * Tile 等无 Activity 上下文的入口在 VPN 模式启动代理时，需要弹系统 VPN 授权对话框；
- * 该对话框要求调用方是 Activity，本透明 Activity 充当跳板。UI 路径仍走 MainActivity 自身处理。
- */
 class VpnPermissionActivity : Activity() {
 
+    private val serviceController by lazy { ProxyServiceController(this) }
     private val subscriptionId: String?
         get() = intent.getStringExtra(EXTRA_SUBSCRIPTION_ID)?.ifEmpty { null }
 
@@ -21,9 +20,15 @@ class VpnPermissionActivity : Activity() {
             finish()
             return
         }
+        if (id == ProxyServiceController.STANDALONE_ID && !serviceController.canStartStandaloneTailscale()) {
+            finish()
+            return
+        }
+        if (savedInstanceState != null) return
         val permissionIntent = VpnService.prepare(this)
         if (permissionIntent == null) {
-            startProxyAndFinish(id)
+            serviceController.startAfterVpnPermission(id)
+            finish()
         } else {
             @Suppress("DEPRECATION")
             startActivityForResult(permissionIntent, VPN_REQUEST_CODE)
@@ -33,20 +38,20 @@ class VpnPermissionActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val id = subscriptionId
-        if (requestCode == VPN_REQUEST_CODE && resultCode == RESULT_OK && id != null) {
-            ProxyServiceController(this).start(id)
-        }
-        finish()
-    }
-
-    private fun startProxyAndFinish(subscriptionId: String) {
-        ProxyServiceController(this).start(subscriptionId)
+        if (requestCode != VPN_REQUEST_CODE) return
+        if (resultCode == RESULT_OK) subscriptionId?.let(serviceController::startAfterVpnPermission)
         finish()
     }
 
     companion object {
-        const val EXTRA_SUBSCRIPTION_ID = "subscription_id"
+        private const val EXTRA_SUBSCRIPTION_ID = "subscription_id"
         private const val VPN_REQUEST_CODE = 1002
+
+        internal fun createIntent(context: Context, subscriptionId: String): Intent =
+            Intent(context, VpnPermissionActivity::class.java).apply {
+                putExtra(EXTRA_SUBSCRIPTION_ID, subscriptionId)
+                // PendingIntent 不比较 extras，必须用 data 区分不同会话。
+                data = Uri.parse("mishka-vpn-permission:$subscriptionId")
+            }
     }
 }

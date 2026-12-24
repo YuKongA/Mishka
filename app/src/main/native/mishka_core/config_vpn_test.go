@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,11 +16,137 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter/outbound"
+	"github.com/metacubex/mihomo/component/fakeip"
 	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/constant/features"
+	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/listener"
 	D "github.com/miekg/dns"
 	"mishka_core/embedctx"
 )
+
+func TestTailscaleProfileIsolation(t *testing.T) {
+	if !features.WithGVisor || features.NoTailscale {
+		t.Skip("requires built-in Tailscale")
+	}
+	profileDir, stateDir := t.TempDir(), t.TempDir()
+	previousHome := C.Path.HomeDir()
+	C.SetHomeDir(profileDir)
+	t.Cleanup(func() { resetProfileCache(); C.SetHomeDir(previousHome) })
+	if node, err := outbound.NewTailscale(outbound.TailscaleOption{Name: "profile-ts", StateDir: stateDir}); err == nil {
+		_ = node.Close()
+		t.Fatal("profile node can open app-owned state")
+	}
+	session, err := newTailscaleSession(t.Context(), &tailscaleSessionConfig{
+		StateDir: stateDir, MagicDNSSuffix: " .Example.TS.NET. ",
+		Routes: []string{"100.64.0.0/10", "192.168.123.55/24", "192.168.123.0/24", "fd7a:115c:a1e0::/48", "::/0", "::ffff:192.0.2.0/120", "garbage"},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.node.Close() })
+	for _, tc := range []struct {
+		host, ip string
+		want     bool
+	}{
+		{"peer.example.ts.net.", "", true},
+		{"otherexample.ts.net", "", false},
+		{"", "100.64.0.1", true},
+		{"", "192.168.123.12", true},
+		{"", "192.168.124.12", false},
+		{"", "fd7a:115c:a1e0::1", true},
+		{"", "2001:db8::1", false},
+	} {
+		ip, _ := netip.ParseAddr(tc.ip)
+		if got := session.selectProxy(&C.Metadata{Host: tc.host, DstIP: ip}); (got == session.proxy) != tc.want {
+			t.Errorf("destination (%q, %q) matched = %t, want %t", tc.host, tc.ip, got != nil, tc.want)
+		}
+	}
+	for _, mode := range []string{"rule", "global", "direct"} {
+		raw, err := compileSessionRaw([]byte(`proxies: [{name: local, type: direct}]`), []byte(fmt.Sprintf(`{"mode":%q}`, mode)), profileDir, false)
+		if err != nil || raw.Mode.String() != mode || len(raw.Proxy) != 1 {
+			t.Fatalf("profile mode %s or proxy changed: %v, %v", mode, raw, err)
+		}
+	}
+	standalone, err := compileSessionRaw(nil, nil, profileDir, true)
+	if err != nil || standalone.DNS.EnhancedMode != C.DNSNormal || !slices.Equal(standalone.DNS.NameServer, []string{"system://"}) {
+		t.Fatalf("standalone DNS must return real addresses from the system DNS: %v, %v", standalone, err)
+	}
+}
+
+func TestTailscaleMagicDNSBypassesFakeIP(t *testing.T) {
+	tailscale := &tailscaleSession{dnsName: "private-dns-name", suffix: "ts.net"}
+	cfg := &config.Config{DNS: &config.DNS{FakeIPSkipper: &fakeip.Skipper{
+		Mode: C.FilterWhiteList,
+		Host: []C.DomainMatcher{dnsSuffixMatcher("net")},
+	}}}
+	tailscale.configureDNS(t.Context(), cfg)
+	policy := cfg.DNS.NameServerPolicy[0]
+	for _, domain := range []string{"peer.tailnet.ts.net", "TS.NET", "other.net"} {
+		isTailnet := domain != "other.net"
+		if policy.Matcher.MatchDomain(domain) != isTailnet || cfg.DNS.FakeIPSkipper.ShouldSkipped(domain) != isTailnet {
+			t.Fatalf("incorrect MagicDNS behavior for %s", domain)
+		}
+	}
+	if server := policy.NameServers[0]; server.Net != "tailscale" || server.Addr != tailscale.dnsName {
+		t.Fatalf("incorrect Tailscale transport: %+v", server)
+	}
+}
+
+type magicDNSIPv6TestClient struct{}
+
+func (magicDNSIPv6TestClient) Address() string  { return "magic-dns-test" }
+func (magicDNSIPv6TestClient) ResetConnection() {}
+
+func (magicDNSIPv6TestClient) ExchangeContext(_ context.Context, query *D.Msg) (*D.Msg, error) {
+	response := new(D.Msg).SetReply(query)
+	response.Answer = []D.RR{&D.AAAA{
+		Hdr:  D.RR_Header{Name: query.Question[0].Name, Rrtype: D.TypeAAAA, Class: D.ClassINET, Ttl: 60},
+		AAAA: net.ParseIP("fd7a:115c:a1e0::2"),
+	}}
+	return response, nil
+}
+
+func TestStandaloneTailscaleEnablesIPv6DespiteOverride(t *testing.T) {
+	raw, err := compileSessionRaw([]byte("{}"), []byte(`{"ipv6":false}`), t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !raw.IPv6 {
+		t.Fatal("standalone Tailscale must keep IPv6 enabled regardless of persist override")
+	}
+}
+
+func TestTailscaleMagicDNSIPv6DoesNotOverrideSubscription(t *testing.T) {
+	const client = "magic-dns-ipv6-test"
+	t.Cleanup(dns.RegisterTailscaleDnsClient(client, magicDNSIPv6TestClient{}))
+	tailscale := &tailscaleSession{dnsName: client, suffix: "ts.net"}
+	cfg := &config.Config{DNS: &config.DNS{}}
+	tailscale.configureDNS(t.Context(), cfg)
+	upstream := dns.NameServer{Net: "tailscale", Addr: client}
+	resolvers := dns.NewResolver(dns.Config{Main: []dns.NameServer{upstream}, Policy: cfg.DNS.NameServerPolicy})
+	enhancer := dns.NewEnhancer(dns.EnhancerConfig{EnhancedMode: C.DNSNormal})
+	for _, tc := range []struct {
+		name  string
+		scope C.DomainMatcher
+		want  int
+	}{
+		{"peer.tailnet.ts.net.", tailscale.suffix, 1},
+		{"ordinary.example.", tailscale.suffix, 0},
+		{"unrelated-ts.net.", tailscale.suffix, 0},
+		{"peer.tailnet.ts.net.", nil, 0},
+	} {
+		service := dns.NewService(resolvers, enhancer, tc.scope)
+		query := new(D.Msg).SetQuestion(tc.name, D.TypeAAAA)
+		response, err := service.ServeMsg(t.Context(), query)
+		if err != nil || len(response.Answer) != tc.want {
+			t.Fatalf("AAAA for %s with scope %v: %v, %v", tc.name, tc.scope, response, err)
+		}
+	}
+}
 
 func TestProfileConfigurationOverridesAndDNSFallback(t *testing.T) {
 	const profile = `proxies: [{name: local, type: direct}]

@@ -19,6 +19,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 const providerSourcesFile = ".provider-sources.json"
@@ -143,8 +144,11 @@ func readProfileConfig(path, ageSecretKey string) ([]byte, error) {
 	return plain, nil
 }
 
-// Shared by :profiles before prefetch and by the VPN before ParseRawConfig.
 func compileRaw(data []byte, override json.RawMessage, dir string) (*config.RawConfig, error) {
+	return compileSessionRaw(data, override, dir, false)
+}
+
+func compileSessionRaw(data []byte, override json.RawMessage, dir string, standalone bool) (*config.RawConfig, error) {
 	if err := checkWorkDir(dir); err != nil {
 		return nil, err
 	}
@@ -159,7 +163,18 @@ func compileRaw(data []byte, override json.RawMessage, dir string) (*config.RawC
 			log.Warnln("Apply persist override: %s", err.Error())
 		}
 	}
-	if len(r.Proxy) == 0 && len(r.ProxyProvider) == 0 {
+	if standalone {
+		r.Mode = tunnel.Rule
+		r.IPv6 = true
+		r.Rule = []string{"MATCH,DIRECT"}
+		r.DNS = config.DefaultRawConfig().DNS
+		r.DNS.Enable = true
+		r.DNS.EnhancedMode = C.DNSNormal
+		r.DNS.NameServer = []string{"system://"}
+		// 控制面要在应用 DNS 就绪前独立完成引导解析。
+		r.DNS.ProxyServerNameserver = []string{"system://"}
+		r.ClashForAndroid.AppendSystemDNS = false
+	} else if len(r.Proxy) == 0 && len(r.ProxyProvider) == 0 {
 		return nil, errors.New("profile does not contain `proxies` or `proxy-providers`")
 	}
 	if pattern := r.ClashForAndroid.UiSubtitlePattern; pattern != "" {

@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,12 +31,14 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -44,6 +47,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -96,6 +102,8 @@ import top.yukonga.mishka.ui.screen.settings.FileManagerScreen
 import top.yukonga.mishka.ui.screen.settings.MetaSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.NetworkSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.SettingsScreen
+import top.yukonga.mishka.ui.screen.settings.TailscaleScreen
+import top.yukonga.mishka.ui.screen.settings.TailscaleSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.ThemeSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.VpnSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.WifiPolicyScreen
@@ -128,6 +136,7 @@ import top.yukonga.mishka.viewmodel.NetworkSettingsViewModel
 import top.yukonga.mishka.viewmodel.ProviderViewModel
 import top.yukonga.mishka.viewmodel.ProxyViewModel
 import top.yukonga.mishka.viewmodel.SubscriptionViewModel
+import top.yukonga.mishka.viewmodel.TailscaleSettingsViewModel
 import top.yukonga.miuix.kmp.basic.NavigationItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
@@ -202,6 +211,41 @@ val LocalMainPagerState = staticCompositionLocalOf<MainPagerState> {
 private val DefaultTopAppBarTitleAlpha: () -> Float = { 1f }
 private val DefaultTopBarStartInset: () -> Dp = { 0.dp }
 
+private enum class MainTab { Home, Proxy, Subscription, Tailscale, Settings }
+
+private fun mainTabs(showTailscale: Boolean): List<MainTab> =
+    if (showTailscale) MainTab.entries else MainTab.entries.filterNot { it == MainTab.Tailscale }
+
+@Composable
+private fun rememberMainNavigationItems(tabs: List<MainTab>): List<NavigationItem> {
+    val home = stringResource(R.string.nav_home)
+    val proxy = stringResource(R.string.nav_proxy)
+    val subscription = stringResource(R.string.nav_subscription)
+    val settings = stringResource(R.string.nav_settings)
+    val tailscale = stringResource(R.string.nav_tailscale)
+    return remember(tabs, home, proxy, subscription, settings, tailscale) {
+        tabs.map { tab ->
+            when (tab) {
+                MainTab.Home -> NavigationItem(label = home, icon = AppSymbols.HomeScreen)
+                MainTab.Proxy -> NavigationItem(label = proxy, icon = AppSymbols.ControlCenter)
+                MainTab.Subscription -> NavigationItem(label = subscription, icon = AppSymbols.CloudFill)
+                MainTab.Tailscale -> NavigationItem(label = tailscale, icon = AppSymbols.Device)
+                MainTab.Settings -> NavigationItem(label = settings, icon = AppSymbols.AppSettings)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private val MainNavigationTestSelector = Modifier.semantics {
+    testTagsAsResourceId = true
+    testTag = "main_navigation"
+}
+
+private fun List<NavigationItem>.toGlassItems(): List<GlassNavigationItem> = map { item ->
+    GlassNavigationItem(icon = item.icon, label = item.label, contentDescription = item.label)
+}
+
 @Composable
 fun AppNavigation(
     themeConfig: ThemeConfig = ThemeConfig(),
@@ -214,6 +258,7 @@ fun AppNavigation(
     connectionViewModel: ConnectionViewModel? = null,
     dnsQueryViewModel: DnsQueryViewModel? = null,
     networkSettingsViewModel: NetworkSettingsViewModel? = null,
+    tailscaleSettingsViewModel: TailscaleSettingsViewModel? = null,
     metaSettingsViewModel: MetaSettingsViewModel? = null,
     externalControlViewModel: ExternalControlViewModel? = null,
     automationViewModel: AutomationViewModel? = null,
@@ -235,7 +280,12 @@ fun AppNavigation(
     val backStack = rememberSaveable(saver = NavBackStackSaver) { mutableStateListOf(Route.Main) }
     val navigator = remember { Navigator(backStack) }
     val settingsDetailStack = rememberSaveable(saver = SettingsDetailStackSaver) { mutableStateListOf() }
-    val pagerState = rememberPagerState(pageCount = { 4 })
+    val tailscaleFeatureEnabled = tailscaleSettingsViewModel?.featureEnabled
+        ?.collectAsStateWithLifecycle()?.value
+        ?: (storage?.getString(StorageKeys.TAILSCALE_FEATURE_ENABLED, "false") == "true")
+    val tabs = remember(tailscaleFeatureEnabled) { mainTabs(tailscaleFeatureEnabled) }
+    val tabsState = rememberUpdatedState(tabs)
+    val pagerState = rememberPagerState { tabsState.value.size }
     val useNavigationRail = rememberIsWideScreen()
     val railState = if (useNavigationRail) {
         rememberGlassNavigationRailState(
@@ -248,12 +298,24 @@ fun AppNavigation(
         pagerState = pagerState,
         animatePageChanges = railState == null || !railState.expanded,
     )
+    val onTailscaleFeatureChange: (Boolean) -> Unit = { enabled ->
+        val currentTab = tabsState.value.getOrNull(mainPagerState.selectedPage)
+        if (currentTab != null) {
+            val targetIndex = mainTabs(enabled).indexOf(currentTab).takeIf { it >= 0 } ?: 0
+            mainPagerState.snapSelectedPage(targetIndex)
+        }
+        if (tailscaleSettingsViewModel != null) {
+            tailscaleSettingsViewModel.setFeatureEnabled(enabled)
+        } else {
+            storage?.putString(StorageKeys.TAILSCALE_FEATURE_ENABLED, enabled.toString())
+        }
+    }
 
     // 深链导入：回 Main 并把 pager 切到订阅 Tab 后直接压预填添加页（订阅管理是 pager Tab，无二级路由）
     LaunchedEffect(deepLinkImport) {
         if (deepLinkImport != null) {
             navigator.popUntil { key -> key is Route.Main }
-            mainPagerState.animateToPage(2)
+            mainPagerState.animateToPage(tabs.indexOf(MainTab.Subscription))
             navigator.push(
                 Route.SubscriptionAddUrl(
                     initialUrl = deepLinkImport.url,
@@ -266,9 +328,9 @@ fun AppNavigation(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(mainPagerState.pagerState.currentPage, proxyViewModel, lifecycleOwner) {
+    LaunchedEffect(mainPagerState.pagerState.currentPage, tabs, proxyViewModel, lifecycleOwner) {
         mainPagerState.syncPage()
-        if (mainPagerState.pagerState.currentPage != 1 || proxyViewModel == null) return@LaunchedEffect
+        if (tabs.getOrNull(mainPagerState.pagerState.currentPage) != MainTab.Proxy || proxyViewModel == null) return@LaunchedEffect
         // 切到代理 Tab 时立即刷新；停留在前台期间周期同步 URL-Test / Fallback 的自动切换结果。
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             proxyViewModel.loadProxies()
@@ -311,6 +373,7 @@ fun AppNavigation(
     }
     val safeInsets = rememberHorizontalSafeInsets()
     val isSettingsDualPane = (containerWidthDp - targetRailStartInset - safeInsets.start - safeInsets.end) >= DualPaneMinWidth
+    val settingsPageIndex = tabs.indexOf(MainTab.Settings)
     LaunchedEffect(isSettingsDualPane) {
         if (isSettingsDualPane) {
             val settingsSuffix = backStack.drop(1).filterIsInstance<Route>().takeIf {
@@ -321,12 +384,12 @@ fun AppNavigation(
                 settingsDetailStack.clear()
                 settingsDetailStack.addAll(settingsSuffix)
                 navigator.popUntil { it is Route.Main }
-                mainPagerState.pagerState.scrollToPage(3)
+                mainPagerState.pagerState.scrollToPage(settingsPageIndex)
                 mainPagerState.syncPage()
             }
         } else if (
             navigator.current() is Route.Main &&
-            mainPagerState.selectedPage == 3 &&
+            tabs.getOrNull(mainPagerState.selectedPage) == MainTab.Settings &&
             settingsDetailStack.isNotEmpty()
         ) {
             suppressNavTransition = true
@@ -339,8 +402,9 @@ fun AppNavigation(
         navigator = navigator,
         settingsDetailStack = settingsDetailStack,
         isSettingsDualPane = isSettingsDualPane,
+        settingsPageIndex = settingsPageIndex,
     )
-    MainScreenBackHandler(mainPagerState, navigator, settingsDetailStack, isSettingsDualPane)
+    MainScreenBackHandler(mainPagerState, navigator, settingsDetailStack, isSettingsDualPane, settingsPageIndex)
     LaunchedEffect(backStack.size, backStack.lastOrNull()) {
         if (suppressNavTransition) {
             delay(50.milliseconds)
@@ -351,9 +415,12 @@ fun AppNavigation(
     val settingsDetailRenderer: @Composable (Route, (Route) -> Unit, () -> Unit) -> Unit = { route, onPush, onPop ->
         when (route) {
             is Route.VpnSettings -> storage?.let {
+                val networkState = networkSettingsViewModel?.state?.collectAsStateWithLifecycle()
                 VpnSettingsScreen(
                     storage = it,
                     isSystemProxySupported = true,
+                    tunStack = networkState?.value?.tunStack,
+                    onSwitchTunStack = homeViewModel?.let { model -> model::switchTunStack },
                     onBack = onPop,
                 )
             }
@@ -526,6 +593,7 @@ fun AppNavigation(
                                         homeViewModel,
                                         proxyViewModel,
                                         subscriptionViewModel,
+                                        tailscaleSettingsViewModel,
                                         navigator,
                                         mainPagerState,
                                         bootStartManager,
@@ -537,6 +605,8 @@ fun AppNavigation(
                                         settingsDetailRenderer = settingsDetailRenderer,
                                         isSettingsDualPane = isSettingsDualPane,
                                         swipeDismiss = swipeDismiss,
+                                        tabsState = tabsState,
+                                        onTailscaleFeatureChange = onTailscaleFeatureChange,
                                     )
                                 }
                             }
@@ -601,6 +671,15 @@ fun AppNavigation(
                                 onPop = { navigator.pop() },
                                 settingsDetailRenderer = settingsDetailRenderer,
                             )
+                            entry<Route.TailscaleSettings>(swipeDismiss = swipeDismiss) {
+                                if (tailscaleFeatureEnabled) {
+                                    tailscaleSettingsViewModel?.let {
+                                        TailscaleSettingsScreen(viewModel = it, onBack = { navigator.pop() })
+                                    }
+                                } else {
+                                    LaunchedEffect(Unit) { navigator.pop() }
+                                }
+                            }
                             entry<Route.Log>(swipeDismiss = swipeDismiss) {
                                 logViewModel?.let {
                                     LogScreen(
@@ -637,30 +716,12 @@ fun AppNavigation(
                     }
                 }
                 if (railState != null) {
-                    val homeLabel = stringResource(R.string.nav_home)
-                    val proxyLabel = stringResource(R.string.nav_proxy)
-                    val subscriptionLabel = stringResource(R.string.nav_subscription)
-                    val settingsLabel = stringResource(R.string.nav_settings)
-                    val glassItems = remember(homeLabel, proxyLabel, subscriptionLabel, settingsLabel) {
-                        listOf(
-                            GlassNavigationItem(icon = AppSymbols.HomeScreen, label = homeLabel, contentDescription = homeLabel),
-                            GlassNavigationItem(icon = AppSymbols.ControlCenter, label = proxyLabel, contentDescription = proxyLabel),
-                            GlassNavigationItem(
-                                icon = AppSymbols.CloudFill,
-                                label = subscriptionLabel,
-                                contentDescription = subscriptionLabel,
-                            ),
-                            GlassNavigationItem(
-                                icon = AppSymbols.Settings,
-                                label = settingsLabel,
-                                contentDescription = settingsLabel
-                            ),
-                        )
-                    }
+                    val navigationItems = rememberMainNavigationItems(tabs)
+                    val glassItems = remember(navigationItems) { navigationItems.toGlassItems() }
                     val currentRoute = backStack.lastOrNull()
                     GlassNavigationRail(
                         items = glassItems,
-                        selectedIndex = if (currentRoute is Route.Main) mainPagerState.selectedPage else -1,
+                        selectedIndex = if (currentRoute is Route.Main) mainPagerState.selectedPage.coerceIn(tabs.indices) else -1,
                         onSelect = { index ->
                             if (currentRoute !is Route.Main) {
                                 suppressNavTransition = true
@@ -669,6 +730,7 @@ fun AppNavigation(
                             mainPagerState.animateToPage(index)
                         },
                         backdrop = sidebarBackdrop,
+                        modifier = MainNavigationTestSelector,
                         state = railState,
                     )
                 }
@@ -684,6 +746,7 @@ private fun MainPage(
     homeViewModel: HomeViewModel?,
     proxyViewModel: ProxyViewModel?,
     subscriptionViewModel: SubscriptionViewModel?,
+    tailscaleSettingsViewModel: TailscaleSettingsViewModel?,
     navigator: Navigator,
     mainPagerState: MainPagerState,
     bootStartManager: BootStartManager? = null,
@@ -695,9 +758,16 @@ private fun MainPage(
     settingsDetailRenderer: @Composable (Route, (Route) -> Unit, () -> Unit) -> Unit = { _, _, _ -> },
     isSettingsDualPane: Boolean = false,
     swipeDismiss: NavSwipeDirection? = null,
+    tabsState: State<List<MainTab>>,
+    onTailscaleFeatureChange: (Boolean) -> Unit = {},
 ) {
+    val tabs = tabsState.value
     val homeUiState = homeViewModel?.uiState?.collectAsStateWithLifecycle()?.value ?: HomeUiState()
-    val selectedPage = mainPagerState.selectedPage
+    val selectedPage = mainPagerState.selectedPage.coerceIn(tabs.indices)
+    val tailscaleEnabled = MainTab.Tailscale in tabs
+    LaunchedEffect(selectedPage, tabs, homeViewModel) {
+        if (tabs.getOrNull(selectedPage) == MainTab.Home) homeViewModel?.refreshTailscaleOnly()
+    }
     val interceptPagerGestures =
         themeConfig.pagerInterceptionMode == PagerInterceptionMode.CrossAxis
     val nativePagerNestedScrollConnection = PagerDefaults.pageNestedScrollConnection(
@@ -718,6 +788,8 @@ private fun MainPage(
                 mode = themeConfig.pagerInterceptionMode,
             ),
             state = mainPagerState.pagerState,
+            // 页面数量可能先于内容更新，key 必须读取同一份快照才能按 Tab 身份保持位置。
+            key = { page -> tabsState.value[page].name },
             userScrollEnabled = !interceptPagerGestures,
             pageNestedScrollConnection = if (interceptPagerGestures) {
                 PagerGestureNestedScrollConnection
@@ -728,8 +800,8 @@ private fun MainPage(
             flingBehavior = pagerFlingBehavior,
             overscrollEffect = null,
         ) { page ->
-            when (page) {
-                0 -> HomeScreen(
+            when (tabsState.value[page]) {
+                MainTab.Home -> HomeScreen(
                     bottomPadding = bottomPadding,
                     uiState = homeUiState,
                     viewModel = homeViewModel,
@@ -745,8 +817,8 @@ private fun MainPage(
                     onSwitchTunStack = { homeViewModel?.switchTunStack(it) },
                 )
 
-                1 -> ProxyScreen(bottomPadding = bottomPadding, viewModel = proxyViewModel)
-                2 -> subscriptionViewModel?.let {
+                MainTab.Proxy -> ProxyScreen(bottomPadding = bottomPadding, viewModel = proxyViewModel)
+                MainTab.Subscription -> subscriptionViewModel?.let {
                     SubscriptionScreen(
                         viewModel = it,
                         bottomPadding = bottomPadding,
@@ -756,7 +828,15 @@ private fun MainPage(
                     )
                 }
 
-                3 -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                MainTab.Tailscale -> tailscaleSettingsViewModel?.let {
+                    TailscaleScreen(
+                        viewModel = it,
+                        onSettings = { navigator.push(Route.TailscaleSettings) },
+                        bottomPadding = bottomPadding,
+                    )
+                }
+
+                MainTab.Settings -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val safeInsets = rememberHorizontalSafeInsets()
                     val startInset = LocalTopBarStartInset.current()
                     val availableWidth = (maxWidth - startInset - safeInsets.start - safeInsets.end).coerceAtLeast(0.dp)
@@ -807,6 +887,8 @@ private fun MainPage(
                                         bootStartManager = bootStartManager,
                                         storage = storage,
                                         onHideTaskCardChange = onHideTaskCardChange,
+                                        tailscaleEnabled = tailscaleEnabled,
+                                        onTailscaleEnabledChange = onTailscaleFeatureChange,
                                     )
                                 }
                             }
@@ -895,6 +977,8 @@ private fun MainPage(
                             bootStartManager = bootStartManager,
                             storage = storage,
                             onHideTaskCardChange = onHideTaskCardChange,
+                            tailscaleEnabled = tailscaleEnabled,
+                            onTailscaleEnabledChange = onTailscaleFeatureChange,
                         )
                     }
                 }
@@ -902,61 +986,26 @@ private fun MainPage(
         }
     }
 
-        val homeLabel = stringResource(R.string.nav_home)
-        val proxyLabel = stringResource(R.string.nav_proxy)
-        val subscriptionLabel = stringResource(R.string.nav_subscription)
-        val settingsLabel = stringResource(R.string.nav_settings)
-
         if (useNavigationRail) {
             val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             pagerContent(Modifier.fillMaxSize(), bottomInset)
         } else {
             val bottomBarBackdrop = rememberBlurBackdrop(themeConfig.blurEnabled)
             val bottomBarBlurActive = bottomBarBackdrop != null
-            val navigationItems = remember(homeLabel, proxyLabel, subscriptionLabel, settingsLabel) {
-                listOf(
-                    NavigationItem(label = homeLabel, icon = AppSymbols.HomeScreen),
-                    NavigationItem(label = proxyLabel, icon = AppSymbols.ControlCenter),
-                    NavigationItem(label = subscriptionLabel, icon = AppSymbols.CloudFill),
-                    NavigationItem(label = settingsLabel, icon = AppSymbols.Settings),
-                )
-            }
-            val glassNavigationItems = remember(homeLabel, proxyLabel, subscriptionLabel, settingsLabel) {
-                listOf(
-                    GlassNavigationItem(
-                        icon = AppSymbols.HomeScreen,
-                        label = homeLabel,
-                        contentDescription = homeLabel,
-                    ),
-                    GlassNavigationItem(
-                        icon = AppSymbols.ControlCenter,
-                        label = proxyLabel,
-                        contentDescription = proxyLabel,
-                    ),
-                    GlassNavigationItem(
-                        icon = AppSymbols.CloudFill,
-                        label = subscriptionLabel,
-                        contentDescription = subscriptionLabel,
-                    ),
-                    GlassNavigationItem(
-                        icon = AppSymbols.Settings,
-                        label = settingsLabel,
-                        contentDescription = settingsLabel,
-                    ),
-                )
-            }
+            val navigationItems = rememberMainNavigationItems(tabs)
 
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 bottomBar = {
                     when (themeConfig.floatingBottomBarStyle) {
                         FloatingBottomBarStyle.Glass -> {
+                            val items = remember(navigationItems) { navigationItems.toGlassItems() }
                             GlassNavigationBar(
-                                items = glassNavigationItems,
+                                items = items,
                                 selectedIndex = selectedPage,
                                 onSelect = { mainPagerState.animateToPage(it) },
                                 backdrop = if (bottomBarBlurActive) bottomBarBackdrop else null,
-                                modifier = Modifier
+                                modifier = MainNavigationTestSelector
                                     .fillMaxWidth()
                                     .padding(horizontal = 24.dp),
                             )
@@ -971,6 +1020,7 @@ private fun MainPage(
                                 isBlurActive = bottomBarBlurActive,
                                 isDark = LocalAppDarkMode.current,
                                 showLabels = true,
+                                modifier = MainNavigationTestSelector,
                             )
                         }
                     }
@@ -1037,6 +1087,12 @@ class MainPagerState(
             selectedPage = pagerState.currentPage
         }
     }
+
+    fun snapSelectedPage(targetIndex: Int) {
+        if (!isNavigating) {
+            selectedPage = targetIndex
+        }
+    }
 }
 
 @Composable
@@ -1056,12 +1112,13 @@ private fun SettingsDetailBackHandler(
     navigator: Navigator,
     settingsDetailStack: SnapshotStateList<NavKey>,
     isSettingsDualPane: Boolean,
+    settingsPageIndex: Int,
 ) {
-    val isEnabled by remember(settingsDetailStack, isSettingsDualPane) {
+    val isEnabled by remember(settingsDetailStack, isSettingsDualPane, settingsPageIndex) {
         computedStateOf {
             navigator.current() is Route.Main &&
                     navigator.backStackSize() == 1 &&
-                    mainState.selectedPage == 3 &&
+                    mainState.selectedPage == settingsPageIndex &&
                     isSettingsDualPane &&
                     settingsDetailStack.isNotEmpty()
         }
@@ -1084,13 +1141,14 @@ private fun MainScreenBackHandler(
     navigator: Navigator,
     settingsDetailStack: SnapshotStateList<NavKey>,
     isSettingsDualPane: Boolean,
+    settingsPageIndex: Int,
 ) {
-    val isPagerBackHandlerEnabled by remember(settingsDetailStack, isSettingsDualPane) {
+    val isPagerBackHandlerEnabled by remember(settingsDetailStack, isSettingsDualPane, settingsPageIndex) {
         computedStateOf {
             navigator.current() is Route.Main &&
                     navigator.backStackSize() == 1 &&
                     mainState.selectedPage != 0 &&
-                    !(mainState.selectedPage == 3 && isSettingsDualPane && settingsDetailStack.isNotEmpty())
+                    !(mainState.selectedPage == settingsPageIndex && isSettingsDualPane && settingsDetailStack.isNotEmpty())
         }
     }
 

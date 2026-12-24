@@ -100,6 +100,7 @@ internal fun SystemCardsContent(
                     when (systemInfo.addressType) {
                         NetworkAddressType.Unknown -> "--"
                         NetworkAddressType.Tun -> "TUN"
+                        NetworkAddressType.Tailscale -> "Tailscale"
                     },
                 )
             }

@@ -38,6 +38,19 @@ object StorageKeys {
     const val VPN_SYSTEM_PROXY = "vpn_system_proxy"
     const val VPN_ALLOW_IPV6 = "vpn_allow_ipv6"
 
+    const val TAILSCALE_FEATURE_ENABLED = "tailscale_feature_enabled"
+    const val TAILSCALE_ENABLED = "tailscale_enabled"
+    const val TAILSCALE_ONLY = "tailscale_only"
+    const val TAILSCALE_AUTH_KEY = "tailscale_auth_key"
+    const val TAILSCALE_HOSTNAME = "tailscale_hostname"
+    const val TAILSCALE_CONTROL_URL = "tailscale_control_url"
+    const val TAILSCALE_ACCEPT_ROUTES = "tailscale_accept_routes"
+    const val TAILSCALE_EXIT_NODE = "tailscale_exit_node"
+    const val TAILSCALE_EXIT_NODE_ALLOW_LAN = "tailscale_exit_node_allow_lan"
+    const val TAILSCALE_UDP = "tailscale_udp"
+    const val TAILSCALE_ROUTES = "tailscale_routes"
+    const val TAILSCALE_MAGIC_DNS_SUFFIX = "tailscale_magic_dns_suffix"
+
     // 外部应用能否通过 intent 控制代理，默认关。四个导出 action 没有调用方校验，任何应用都能发；
     // 磁贴由系统绑定、内部跳板走应用内调用，两者都不经过此开关
     const val EXTERNAL_CONTROL_ALLOWED = "external_control_allowed"
@@ -91,6 +104,11 @@ class PlatformStorage(context: Context) {
     fun putString(key: String, value: String) {
         prefs.edit { putString(key, value) }
     }
+
+    internal fun clearTailscaleSignIn(): Boolean = prefs.edit()
+        .putString(StorageKeys.TAILSCALE_ENABLED, "false")
+        .remove(StorageKeys.TAILSCALE_AUTH_KEY)
+        .commit()
 
     fun getStringSet(key: String, default: Set<String>): Set<String> =
         prefs.getStringSet(key, default) ?: default

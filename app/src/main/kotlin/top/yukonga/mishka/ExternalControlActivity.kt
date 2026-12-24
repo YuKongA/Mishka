@@ -1,7 +1,6 @@
 package top.yukonga.mishka
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import top.yukonga.mishka.platform.ExternalControlPolicy
@@ -79,8 +78,7 @@ class ExternalControlActivity : Activity() {
             // 授权对话框本身由 VpnPermissionActivity 调 VpnService.prepare() 弹，这里只是能直接
             // startActivity 起这个跳板；Tile 是 Service，起它得走 startActivityAndCollapse
             is ExternalProxyOutcome.NeedVpnPermission -> startActivity(
-                Intent(this, VpnPermissionActivity::class.java)
-                    .putExtra(VpnPermissionActivity.EXTRA_SUBSCRIPTION_ID, outcome.subscriptionId)
+                VpnPermissionActivity.createIntent(this, outcome.subscriptionId)
             )
         }
         setResult(if (outcome.satisfiedRequest()) RESULT_OK else RESULT_CANCELED)

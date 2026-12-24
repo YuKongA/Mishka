@@ -18,8 +18,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import java.net.Inet6Address
 
-data class PhysicalNetwork(val handle: Long, val servers: List<String>) {
-    companion object { val None = PhysicalNetwork(0L, emptyList()) }
+data class PhysicalNetwork(
+    val handle: Long,
+    val servers: List<String>,
+    val interfaceName: String,
+    val gateway: String,
+) {
+    companion object { val None = PhysicalNetwork(0L, emptyList(), "", "") }
 }
 
 class SystemDnsObserver(context: Context) {
@@ -38,14 +43,14 @@ class SystemDnsObserver(context: Context) {
     )
 
     /** 启动快照包含平台同步查询，调用方必须在 IO 线程执行。 */
-    fun snapshot(): PhysicalNetwork = selectDns(readActiveNetwork()) ?: PhysicalNetwork.None
+    fun snapshot(): PhysicalNetwork = selectNetwork(readActiveNetwork())
 
     fun observe(): Flow<PhysicalNetwork> = callbackFlow {
         val lock = Any()
         val networks = mutableMapOf<Network, NetworkInfo>()
 
         fun publish() {
-            selectDns(networks)?.let { trySend(it) }
+            trySend(selectNetwork(networks))
         }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -90,7 +95,7 @@ class SystemDnsObserver(context: Context) {
             try {
                 // 先注册再取活动网络快照，堵住两者之间的事件空窗；排队回调随后按序覆盖快照。
                 readActiveNetwork(networks)
-                trySend(selectDns(networks) ?: PhysicalNetwork.None)
+                publish()
             } catch (error: Throwable) {
                 connectivity.unregisterNetworkCallback(callback)
                 throw error
@@ -120,39 +125,41 @@ class SystemDnsObserver(context: Context) {
                 capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) &&
                 capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_FOREGROUND)
 
-    private fun selectDns(networks: Map<Network, NetworkInfo>): PhysicalNetwork? {
+    private fun selectNetwork(networks: Map<Network, NetworkInfo>): PhysicalNetwork {
         val now = SystemClock.elapsedRealtime()
-        var selected: NetworkInfo? = null
+        var selected: LinkProperties? = null
         var selectedPriority = Int.MAX_VALUE
         var selectedHandle = Long.MAX_VALUE
-        var pendingCapabilities = false
         for ((network, info) in networks) {
-            val capabilities = info.capabilities
-            if (capabilities == null) {
-                pendingCapabilities = true
-                continue
-            }
+            // 未就绪的候选网络不能遮住仍然可用的链路，也不能阻止报告断网。
+            val capabilities = info.capabilities ?: continue
+            val properties = info.linkProperties ?: continue
             if (!isEligible(capabilities)) continue
             // 切换窗口内降低即将丢失网络的优先级，优先交给替代网络。
             val priority = transportPriority(capabilities) + if (now < info.losingUntil) 10 else 0
             val handle = network.networkHandle
             if (priority < selectedPriority || (priority == selectedPriority && handle < selectedHandle)) {
-                selected = info
+                selected = properties
                 selectedPriority = priority
                 selectedHandle = handle
             }
         }
-        if (selected == null) return if (pendingCapabilities) null else PhysicalNetwork.None
-        // onAvailable 后会依次补齐这两个字段，期间不能把尚未就绪误报成断网。
-        val properties = selected.linkProperties ?: return null
-        return PhysicalNetwork(selectedHandle, properties.dnsServers.mapNotNull { address ->
+        val properties = selected ?: return PhysicalNetwork.None
+        val servers = properties.dnsServers.mapNotNull { address ->
             val host = address.hostAddress?.substringBefore('%') ?: return@mapNotNull null
             if (address is Inet6Address) {
                 // 接口名 zone 依赖解析进程的接口视图；跨进程传数字 scope 保留链路本地 DNS 路由。
                 val scope = if (address.scopeId > 0) "%${address.scopeId}" else ""
                 "[$host$scope]:53"
             } else "$host:53"
-        })
+        }
+        val gateway = properties.routes.asSequence()
+            .filter { it.isDefaultRoute && it.hasGateway() }
+            .mapNotNull { it.gateway?.hostAddress }
+            .distinct()
+            .sorted()
+            .joinToString(",")
+        return PhysicalNetwork(selectedHandle, servers, properties.interfaceName.orEmpty(), gateway)
     }
 
     private fun transportPriority(capabilities: NetworkCapabilities): Int = when {

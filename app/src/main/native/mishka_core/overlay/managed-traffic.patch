@@ -1,0 +1,934 @@
+--- a/listener/sing_tun/prepare.go
++++ b/listener/sing_tun/prepare.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"net/netip"
+ 	"time"
+ 
+@@ -11,15 +12,51 @@
+ 
+ 	tun "github.com/metacubex/sing-tun"
+ 	"github.com/metacubex/sing-tun/ping"
++	"github.com/metacubex/sing/common/buf"
+ 	M "github.com/metacubex/sing/common/metadata"
+ 	N "github.com/metacubex/sing/common/network"
+ )
+ 
++// sing-tun treats non-policy errors as fake echo fallback without caching the
++// result. A cached nil action would keep emitting echoes after exit activation.
++var errUncachedICMPEcho = errors.New("uncached ICMP echo fallback")
++
++type vpnICMPPolicy interface {
++	VPNICMPPolicy(source, destination netip.Addr) (managed, configured bool)
++}
++
++type vpnICMPDestination struct {
++	tun.DirectRouteDestination
++	policy              vpnICMPPolicy
++	source, destination netip.Addr
++}
++
++func (d *vpnICMPDestination) WritePacket(packet *buf.Buffer) error {
++	// An unmanaged DIRECT session can be cached across exit activation.
++	if managed, _ := d.policy.VPNICMPPolicy(d.source, d.destination); managed {
++		packet.Release()
++		return tun.ErrDrop
++	}
++	return d.DirectRouteDestination.WritePacket(packet)
++}
++
+ func (h *ListenerHandler) PrepareConnection(network string, source M.Socksaddr, destination M.Socksaddr, routeContext tun.DirectRouteContext, timeout time.Duration) (tun.DirectRouteDestination, error) {
+ 	switch network {
+ 	case N.NetworkICMP: // our fork only send those type to PrepareConnection now
++		policy, _ := h.Tunnel.(vpnICMPPolicy)
++		var configured bool
++		if policy != nil {
++			var managed bool
++			managed, configured = policy.VPNICMPPolicy(source.Addr, destination.Addr)
++			if managed {
++				return nil, tun.ErrDrop
++			}
++		}
+ 		if h.DisableICMPForwarding || h.skipPingForwardingByAddr(destination.Addr) { // skip if ICMP handling is disabled or other condition
+ 			log.Infoln("[ICMP] %s %s --> %s using fake ping echo", network, source, destination)
++			if configured {
++				return nil, errUncachedICMPEcho
++			}
+ 			return nil, nil
+ 		}
+ 		log.Infoln("[ICMP] %s %s --> %s using DIRECT", network, source, destination)
+@@ -29,6 +66,9 @@
+ 			return nil, err
+ 		}
+ 		log.Debugln("[ICMP] success connect to %s", destination)
++		if configured {
++			return &vpnICMPDestination{directRouteDestination, policy, source.Addr, destination.Addr}, nil
++		}
+ 		return directRouteDestination, nil
+ 	}
+ 	return nil, nil
+--- a/component/sniffer/dispatcher.go
++++ b/component/sniffer/dispatcher.go
+@@ -53,6 +53,10 @@
+ 	return supported == network || supported == C.ALLNet
+ }
+ 
++func (s configuredSniffer) supportsUDP(port uint16) bool {
++	return s.supportsNetwork(C.UDP) && s.SupportPort(port)
++}
++
+ func (sd *Dispatcher) shouldOverride(metadata *C.Metadata) bool {
+ 	for _, matcher := range sd.skipDstAddress {
+ 		if matcher.MatchIp(metadata.DstIP) {
+@@ -82,6 +86,19 @@
+ 	return false
+ }
+ 
++// MaySniffUDP reports whether UDP sniffing can change destination metadata.
++func (sd *Dispatcher) MaySniffUDP(metadata *C.Metadata) bool {
++	if !sd.Enable() || !sd.shouldOverride(metadata) {
++		return false
++	}
++	for _, current := range sd.sniffers {
++		if current.supportsUDP(metadata.DstPort) {
++			return true
++		}
++	}
++	return false
++}
++
+ // UDPSniff is called when a UDP NAT is created and passed the first initialization packet.
+ // It may return a wrapped packetSender if the sniffer process needs to wait for multiple packets.
+ // This function must be non-blocking, and any blocking operations should be done in the wrapped packetSender.
+@@ -89,32 +106,28 @@
+ 	metadata := packet.Metadata()
+ 	if sd.shouldOverride(metadata) {
+ 		for _, current := range sd.sniffers {
+-			if current.supportsNetwork(C.UDP) {
+-				inWhitelist := current.SupportPort(metadata.DstPort)
+-				overrideDest := current.config.OverrideDest
++			if !current.supportsUDP(metadata.DstPort) {
++				continue
++			}
++			replaceDomain := func(metadata *C.Metadata, host string) {
++				if sd.domainCanReplace(host) {
++					replaceDomain(metadata, host, current.config.OverrideDest)
++				} else {
++					log.Debugln("[Sniffer] Skip sni[%s]", host)
++				}
++			}
+ 
+-				if inWhitelist {
+-					replaceDomain := func(metadata *C.Metadata, host string) {
+-						if sd.domainCanReplace(host) {
+-							replaceDomain(metadata, host, overrideDest)
+-						} else {
+-							log.Debugln("[Sniffer] Skip sni[%s]", host)
+-						}
+-					}
++			if wrapable, ok := current.Sniffer.(sniffer.MultiPacketSniffer); ok {
++				return wrapable.WrapperSender(packetSender, replaceDomain)
++			}
+ 
+-					if wrapable, ok := current.Sniffer.(sniffer.MultiPacketSniffer); ok {
+-						return wrapable.WrapperSender(packetSender, replaceDomain)
+-					}
+-
+-					host, err := current.SniffData(packet.Data())
+-					if err != nil {
+-						continue
+-					}
+-
+-					replaceDomain(metadata, host)
+-					return packetSender
+-				}
++			host, err := current.SniffData(packet.Data())
++			if err != nil {
++				continue
+ 			}
++
++			replaceDomain(metadata, host)
++			return packetSender
+ 		}
+ 	}
+ 
+--- a/tunnel/dns_dialer.go
++++ b/tunnel/dns_dialer.go
+@@ -6,6 +6,7 @@
+ 	"context"
+ 	"fmt"
+ 	"net"
++	"net/netip"
+ 	"strings"
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
+@@ -28,11 +29,16 @@
+ }
+ 
+ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
++	return d.dialContext(ctx, network, addr, nil)
++}
++
++func (d *DNSDialer) dialContext(ctx context.Context, network, addr string, bootstrap *DNSPacketRoute) (net.Conn, error) {
+ 	r := d.r
+ 	proxyName := d.proxyName
+ 	proxyAdapter := d.proxyAdapter
+ 	var opts []dialer.Option
+ 	var rule C.Rule
++	var selection routeSelection
+ 	metadata := &C.Metadata{
+ 		NetWork: C.TCP,
+ 		Type:    C.INNER,
+@@ -63,7 +69,7 @@
+ 				}
+ 				metadata.DstIP = dstIP
+ 			}
+-			proxyAdapter, rule, err = resolveMetadata(metadata)
++			proxyAdapter, rule, selection, err = resolveMetadata(metadata)
+ 			if err != nil {
+ 				return nil, err
+ 			}
+@@ -84,6 +90,7 @@
+ 			return dialer.DialContext(ctx, network, addr, opts...)
+ 		}
+ 
++		dialMetadata := metadata
+ 		if proxyAdapter.IsL3Protocol(metadata) { // L3 proxy should resolve domain before to avoid loopback
+ 			if !metadata.Resolved() {
+ 				dstIP, err := resolver.ResolveIPWithResolver(ctx, metadata.Host, r)
+@@ -92,15 +99,21 @@
+ 				}
+ 				metadata.DstIP = dstIP
+ 			}
+-			metadata.Host = "" // clear host to avoid double resolve in proxy
++			if selection == ordinaryRoute {
++				metadata.Host = "" // clear host to avoid double resolve in proxy
++			} else if !resolver.IsFakeIP(metadata.DstIP) {
++				dialMetadata = metadataForIPDial(metadata)
++			}
++		} else {
++			dialMetadata = selection.destinationForDial(metadata)
+ 		}
+ 
+-		conn, err := proxyAdapter.DialContext(ctx, metadata)
++		conn, err := proxyAdapter.DialContext(ctx, dialMetadata)
+ 		if err != nil {
+ 			logMetadataErr(metadata, rule, proxyAdapter, err)
+ 			return nil, err
+ 		}
+-		logMetadata(metadata, rule, conn)
++		logMetadata(metadata, rule, conn, selection)
+ 
+ 		conn = statistic.NewTCPTracker(conn, statistic.DefaultManager, metadata, rule, 0, 0, false)
+ 
+@@ -114,20 +127,67 @@
+ 			return nil, fmt.Errorf("proxy adapter [%s] UDP is not supported", proxyAdapter.Name())
+ 		}
+ 
+-		packetConn, err := proxyAdapter.ListenPacketContext(ctx, metadata)
++		dialMetadata := dnsPacketDestination(metadata, selection)
++		packetConn, err := listenDNSPacket(ctx, proxyAdapter, rule, selection, metadata, dialMetadata)
+ 		if err != nil {
+-			logMetadataErr(metadata, rule, proxyAdapter, err)
+ 			return nil, err
+ 		}
+-		logMetadata(metadata, rule, packetConn)
++		if bootstrap != nil && selection != ordinaryRoute {
++			bootstrap.proxy = proxyAdapter
++			bootstrap.metadata = *metadata
++		}
++		return N.NewBindPacketConn(packetConn, dialMetadata.UDPAddr()), nil
++	}
+ 
+-		packetConn = statistic.NewUDPTracker(packetConn, statistic.DefaultManager, metadata, rule, 0, 0, false)
++}
+ 
+-		return N.NewBindPacketConn(packetConn, metadata.UDPAddr()), nil
++// DNSPacketRoute holds the resolved peer and any managed outbound selected
++// during bootstrap. QUIC opens its own socket after closing the probe socket.
++type DNSPacketRoute struct {
++	dialer   *DNSDialer
++	peer     netip.AddrPort
++	proxy    C.ProxyAdapter
++	metadata C.Metadata
++}
++
++func (d *DNSDialer) BootstrapPacket(ctx context.Context, addr string) (*DNSPacketRoute, error) {
++	route := &DNSPacketRoute{dialer: d}
++	conn, err := d.dialContext(ctx, "udp", addr, route)
++	if err != nil {
++		return nil, err
+ 	}
++	peer := conn.RemoteAddr().String()
++	_ = conn.Close()
++	route.peer, err = netip.ParseAddrPort(peer)
++	if err != nil {
++		return nil, err
++	}
++	return route, nil
++}
+ 
++func (r *DNSPacketRoute) ListenPacket(ctx context.Context) (net.PacketConn, *net.UDPAddr, error) {
++	peer := net.UDPAddrFromAddrPort(r.peer)
++	if r.proxy == nil {
++		pc, err := r.dialer.ListenPacket(ctx, "udp", r.peer.String())
++		return pc, peer, err
++	}
++	// Use the same managed proxy instance so route retirement still applies.
++	metadata := r.metadata
++	destination := metadata
++	destination.Host, destination.DstIP = "", r.peer.Addr()
++	pc, err := listenDNSPacket(ctx, r.proxy, nil, managedRoute, &metadata, &destination)
++	return pc, peer, err
+ }
+ 
++func dnsPacketDestination(metadata *C.Metadata, selection routeSelection) *C.Metadata {
++	// Bootstrap resolved the upstream before rule matching. Even a name-only
++	// managed match must use that IP rather than resolving through the outbound.
++	if selection != ordinaryRoute && !resolver.IsFakeIP(metadata.DstIP) {
++		return metadataForIPDial(metadata)
++	}
++	return metadata
++}
++
+ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net.PacketConn, error) {
+ 	r := d.r
+ 	proxyAdapter := d.proxyAdapter
+@@ -151,9 +211,10 @@
+ 	}
+ 
+ 	var rule C.Rule
++	var selection routeSelection
+ 	if proxyAdapter == nil {
+ 		if proxyName == DnsRespectRules {
+-			proxyAdapter, rule, err = resolveMetadata(metadata)
++			proxyAdapter, rule, selection, err = resolveMetadata(metadata)
+ 			if err != nil {
+ 				return nil, err
+ 			}
+@@ -176,14 +237,15 @@
+ 		return nil, fmt.Errorf("proxy adapter [%s] UDP is not supported", proxyAdapter.Name())
+ 	}
+ 
+-	packetConn, err := proxyAdapter.ListenPacketContext(ctx, metadata)
++	return listenDNSPacket(ctx, proxyAdapter, rule, selection, metadata, dnsPacketDestination(metadata, selection))
++}
++
++func listenDNSPacket(ctx context.Context, proxy C.ProxyAdapter, rule C.Rule, selection routeSelection, metadata, destination *C.Metadata) (C.PacketConn, error) {
++	pc, err := proxy.ListenPacketContext(ctx, destination)
+ 	if err != nil {
+-		logMetadataErr(metadata, rule, proxyAdapter, err)
++		logMetadataErr(metadata, rule, proxy, err)
+ 		return nil, err
+ 	}
+-	logMetadata(metadata, rule, packetConn)
+-
+-	packetConn = statistic.NewUDPTracker(packetConn, statistic.DefaultManager, metadata, rule, 0, 0, false)
+-
+-	return packetConn, nil
++	logMetadata(metadata, rule, pc, selection)
++	return statistic.NewUDPTracker(pc, statistic.DefaultManager, metadata, rule, 0, 0, false), nil
+ }
+--- /dev/null
++++ b/tunnel/mishka_managed_traffic.go
+@@ -0,0 +1,109 @@
++package tunnel
++
++import (
++	"net/netip"
++
++	"github.com/metacubex/mihomo/component/resolver"
++	"github.com/metacubex/mihomo/component/sniffer"
++	C "github.com/metacubex/mihomo/constant"
++)
++
++type routeSelection uint8
++
++const (
++	ordinaryRoute routeSelection = iota
++	managedRoute
++	managedIPRoute
++)
++
++func selectVPNProxy(route *destinationSelector, metadata *C.Metadata) (C.Proxy, routeSelection, error) {
++	if route == nil {
++		return nil, ordinaryRoute, nil
++	}
++	proxy := (*route)(metadata)
++	if proxy == nil {
++		return nil, ordinaryRoute, nil
++	}
++	if metadata.NetWork == C.UDP && !proxy.SupportUDP() {
++		return nil, managedRoute, errManagedUDPDisabled
++	}
++	if metadata.Host != "" && metadata.Resolved() && !resolver.IsFakeIP(metadata.DstIP) {
++		// A name match alone does not make its current IP authoritative.
++		ipDestination := *metadata
++		ipDestination.Host, ipDestination.SniffHost = "", ""
++		if (*route)(&ipDestination) == proxy {
++			return proxy, managedIPRoute, nil
++		}
++	}
++	return proxy, managedRoute, nil
++}
++
++// resolveIngressMetadata preserves a real managed destination even if hosts
++// preprocessing or sniffing replaced it. An alias isn't a dialable IP.
++func resolveIngressMetadata(metadata *C.Metadata, ingressIP netip.Addr) (C.Proxy, C.Rule, routeSelection, error) {
++	if route := vpnDestination.Load(); route != nil && metadata.SpecialProxy == "" && ingressIP.IsValid() && !resolver.IsFakeIP(ingressIP) {
++		literal := *metadata
++		literal.Host, literal.SniffHost, literal.DstIP = "", "", ingressIP
++		if proxy, _, err := selectVPNProxy(route, &literal); proxy != nil || err != nil {
++			metadata.DstIP = ingressIP
++			return proxy, nil, managedIPRoute, err
++		}
++	}
++	return resolveMetadata(metadata)
++}
++
++func (selection routeSelection) destinationForDial(metadata *C.Metadata) *C.Metadata {
++	if selection == managedIPRoute {
++		return metadataForIPDial(metadata)
++	}
++	return metadata
++}
++
++func metadataForIPDial(metadata *C.Metadata) *C.Metadata {
++	if metadata.Host == "" {
++		return metadata
++	}
++	dialMetadata := metadata.Clone()
++	dialMetadata.Host = ""
++	return dialMetadata
++}
++
++func udpNATKey(key string, original, prepared *C.Metadata, dispatcher *sniffer.Dispatcher, route *destinationSelector) string {
++	if route == nil {
++		return key
++	}
++	// Hosts and UDP sniffing can select a different route at dial time. Give
++	// each ingress destination its own sender without sampling a hosts address.
++	if prepared.Host == "" && prepared.SniffHost == "" && prepared.Resolved() &&
++		!dispatcher.MaySniffUDP(original) && (*route)(original) == nil {
++		return key
++	}
++	key += "\x00" + original.RemoteAddress()
++	if original.Host != "" && original.Resolved() {
++		key += "\x00" + original.DstIP.String()
++	}
++	return key
++}
++
++// VPNICMPPolicy matches the managed destination without dialing or querying DNS.
++// ICMP is not supported by the managed outbound, even when it supports UDP.
++func (t tunnel) VPNICMPPolicy(source, destination netip.Addr) (managed, configured bool) {
++	route := vpnDestination.Load()
++	if route == nil {
++		return false, false
++	}
++	metadata := C.Metadata{NetWork: C.InvalidNet, Type: C.TUN, SrcIP: source.Unmap(), DstIP: destination.Unmap()}
++	if (*route)(&metadata) != nil {
++		return true, true
++	}
++	// A reverse mapping can also identify MagicDNS names or Fake-IP aliases
++	// with a known hosts entry. Never replace the literal IP before checking it.
++	metadata.Host, _ = resolver.FindHostByIP(metadata.DstIP)
++	if metadata.Host == "" {
++		return false, true
++	}
++	if node, ok := resolver.DefaultHosts.Search(metadata.Host, false); ok {
++		metadata.DstIP, _ = node.RandIP()
++	}
++	return (*route)(&metadata) != nil, true
++}
+--- /dev/null
++++ b/tunnel/mishka_managed_traffic_test.go
+@@ -0,0 +1,303 @@
++package tunnel
++
++import (
++	"context"
++	"net"
++	"net/netip"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/common/utils"
++	"github.com/metacubex/mihomo/component/resolver"
++	"github.com/metacubex/mihomo/component/sniffer"
++	"github.com/metacubex/mihomo/component/trie"
++	C "github.com/metacubex/mihomo/constant"
++	S "github.com/metacubex/mihomo/constant/sniffer"
++	"github.com/metacubex/mihomo/log"
++)
++
++func TestManagedUDPNATPartitionsBeforeHostsResolution(t *testing.T) {
++	const ingress = "192.0.2.20:46000"
++	const host = "mixed-hosts.test"
++	managedIP := netip.MustParseAddr("192.0.2.3")
++	ordinaryIP := netip.MustParseAddr("192.0.2.4")
++	ingressIP := netip.MustParseAddr("192.0.2.5")
++	proxy := &managedTrafficProxy{}
++	route := destinationSelector(func(m *C.Metadata) C.Proxy {
++		if m.DstIP == managedIP {
++			return proxy
++		}
++		return nil
++	})
++	oldHosts, oldMapper := resolver.DefaultHosts, resolver.DefaultHostMapper
++	t.Cleanup(func() { resolver.DefaultHosts, resolver.DefaultHostMapper = oldHosts, oldMapper })
++	resolver.DefaultHostMapper = managedTrafficHostMapper{mapped: ingressIP, host: host}
++	resolver.DefaultHosts = resolver.NewHosts(trie.New[resolver.HostValue]())
++
++	origin := &C.Metadata{NetWork: C.UDP, Type: C.TUN, DstIP: ingressIP, DstPort: 53}
++	var destinationKey string
++	for _, ips := range [][]netip.Addr{{ordinaryIP}, {ordinaryIP, managedIP}, {managedIP}} {
++		entry, err := resolver.NewHostValueByIPs(ips)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if err := resolver.DefaultHosts.Insert(host, entry); err != nil {
++			t.Fatal(err)
++		}
++		prepared := origin.Clone()
++		if err := prepareMetadata(prepared, false); err != nil {
++			t.Fatal(err)
++		}
++		if prepared.Host != host || prepared.DstIP != ingressIP {
++			t.Fatalf("hosts %v changed the ingress destination before lookup: %s / %s", ips, prepared.Host, prepared.DstIP)
++		}
++		got := udpNATKey(ingress, origin, prepared, nil, &route)
++		if got == ingress {
++			t.Fatalf("hosts %v reused the ordinary IP sender", ips)
++		}
++		if destinationKey == "" {
++			destinationKey = got
++		} else if got != destinationKey {
++			t.Fatalf("hosts %v changed the sender key from %q to %q", ips, destinationKey, got)
++		}
++	}
++
++	domain := &C.Metadata{NetWork: C.UDP, Host: host, DstPort: 53}
++	other := domain.Clone()
++	other.Host = "other-host.test"
++	if udpNATKey(ingress, domain, domain, nil, &route) == udpNATKey(ingress, other, other, nil, &route) {
++		t.Fatal("different host destinations reused one sender")
++	}
++	if got := udpNATKey(ingress, domain, domain, nil, nil); got != ingress {
++		t.Fatalf("no managed routing: sender key = %q, want %q", got, ingress)
++	}
++	if got := udpNATKey(ingress, domain, domain, nil, &route); got == ingress {
++		t.Fatal("unresolved hostname reused the ordinary IP sender")
++	}
++	domain.DstIP = managedIP
++	other.Host, other.DstIP = domain.Host, ordinaryIP
++	if udpNATKey(ingress, domain, domain, nil, &route) == udpNATKey(ingress, other, other, nil, &route) {
++		t.Fatal("same host with different ingress addresses reused one sender")
++	}
++	literal := &C.Metadata{NetWork: C.UDP, DstIP: ordinaryIP, DstPort: 53}
++	if got := udpNATKey(ingress, literal, literal, nil, &route); got != ingress {
++		t.Fatalf("ordinary IP lost sender reuse: %q", got)
++	}
++	managed := &C.Metadata{NetWork: C.UDP, DstIP: managedIP, DstPort: 53}
++	if got := udpNATKey(ingress, managed, managed, nil, &route); got == ingress {
++		t.Fatal("managed IP reused the ordinary IP sender")
++	}
++
++	ports, err := utils.NewUnsignedRanges[uint16]("443")
++	if err != nil {
++		t.Fatal(err)
++	}
++	dispatcher, err := sniffer.NewDispatcher(&sniffer.Config{
++		Enable:      true,
++		ParsePureIp: true,
++		Sniffers:    map[S.Type]sniffer.SnifferConfig{S.QUIC: {Ports: ports, OverrideDest: true}},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := udpNATKey(ingress, literal, literal, dispatcher, &route); got != ingress {
++		t.Fatalf("port outside UDP sniffer lost sender reuse: %q", got)
++	}
++	literal.DstPort = 443
++	if got := udpNATKey(ingress, literal, literal, dispatcher, &route); got == ingress {
++		t.Fatal("sniffable IP reused an ordinary sender before its hostname was known")
++	}
++}
++
++func TestManagedTUNDialPinsOnlyRealIPMatches(t *testing.T) {
++	const managedHost = "managed-host.test"
++	managedIP := netip.MustParseAddr("192.0.2.3")
++	fakeIP := netip.MustParseAddr("198.18.0.3")
++	proxy := &managedTrafficProxy{}
++	oldMapper, oldRoute := resolver.DefaultHostMapper, vpnDestination.Load()
++	t.Cleanup(func() {
++		resolver.DefaultHostMapper = oldMapper
++		vpnDestination.Store(oldRoute)
++	})
++	resolver.DefaultHostMapper = managedTrafficHostMapper{fake: fakeIP}
++	SetVPNDestination(func(m *C.Metadata) C.Proxy {
++		if m.DstIP == managedIP || m.DstIP == fakeIP || m.Host == managedHost {
++			return proxy
++		}
++		return nil
++	})
++
++	for _, tc := range []struct {
++		name, host, sniffHost string
++		ip                    netip.Addr
++		wantHost              string
++	}{
++		{name: "pre-resolved real IP", host: "resolver.test", ip: managedIP},
++		{name: "fake IP", host: managedHost, ip: fakeIP, wantHost: managedHost},
++		{name: "sniffed override", host: managedHost, sniffHost: managedHost, wantHost: managedHost},
++		{name: "name match with unrelated IP", host: managedHost, ip: netip.MustParseAddr("192.0.2.4"), wantHost: managedHost},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			metadata := &C.Metadata{NetWork: C.TCP, Type: C.TUN, Host: tc.host, SniffHost: tc.sniffHost, DstIP: tc.ip, DstPort: 443}
++			selected, _, selection, err := resolveMetadata(metadata)
++			if err != nil || selected != proxy {
++				t.Fatalf("managed route = %v, err = %v", selected, err)
++			}
++			dial := selection.destinationForDial(metadata)
++			if dial.Host != tc.wantHost || dial.DstIP != tc.ip {
++				t.Fatalf("dial destination = %s / %s, want %s / %s", dial.Host, dial.DstIP, tc.wantHost, tc.ip)
++			}
++			if metadata.Host != tc.host || metadata.SpecialProxy != "" {
++				t.Fatalf("routing changed log/override metadata: %+v", metadata)
++			}
++		})
++	}
++}
++
++func TestManagedDNSUDPForwardingAndSuccessLogs(t *testing.T) {
++	const managedHost = "managed-resolver.test"
++	const ordinaryHost = "ordinary-resolver.test"
++	managedIP := netip.MustParseAddr("192.0.2.53")
++	ordinaryIP := netip.MustParseAddr("192.0.2.54")
++	managed := &managedTrafficProxy{chain: C.Chain{"managed-leaf", "selected-route"}, resolveAgain: ordinaryIP}
++	ordinary := &managedTrafficProxy{chain: C.Chain{"ordinary-leaf"}}
++	oldMode, oldProxies, oldRoute := mode, proxies, vpnDestination.Load()
++	t.Cleanup(func() {
++		mode, proxies = oldMode, oldProxies
++		vpnDestination.Store(oldRoute)
++	})
++	proxies = map[string]C.Proxy{"DIRECT": ordinary, "GLOBAL": ordinary}
++	SetVPNDestination(func(m *C.Metadata) C.Proxy {
++		if m.DstIP == managedIP {
++			return managed
++		}
++		return nil
++	})
++	dialer := NewDNSDialer(managedTrafficResolver{ips: map[string]netip.Addr{managedHost: managedIP, ordinaryHost: ordinaryIP}}, nil, DnsRespectRules)
++	logs := log.Subscribe()
++	t.Cleanup(func() { log.UnSubscribe(logs) })
++
++	for _, m := range []struct {
++		mode  TunnelMode
++		label string
++	}{{Direct, "DIRECT"}, {Global, "GLOBAL"}} {
++		t.Run(m.label, func(t *testing.T) {
++			mode = m.mode
++			for _, tc := range []struct {
++				host, dialHost, logChain string
++				ip                       netip.Addr
++				proxy                    *managedTrafficProxy
++			}{
++				{host: managedHost, logChain: "selected-route[managed-leaf]", ip: managedIP, proxy: managed},
++				{host: ordinaryHost, dialHost: ordinaryHost, logChain: m.label, ip: ordinaryIP, proxy: ordinary},
++			} {
++				t.Run(tc.host, func(t *testing.T) {
++					addr := net.JoinHostPort(tc.host, "53")
++					peer := netip.AddrPortFrom(tc.ip, 53)
++					check := func() {
++						t.Helper()
++						got := tc.proxy.dialed
++						if got.Host != tc.dialHost || got.AddrPort() != peer || got.SpecialProxy != "" {
++							t.Fatalf("outbound destination = %q / %s, override %q; want %q / %s", got.Host, got.AddrPort(), got.SpecialProxy, tc.dialHost, peer)
++						}
++						want := "[UDP] " + C.MihomoName + " --> " + addr + " using " + tc.logChain
++						select {
++						case event := <-logs:
++							if event.Payload != want {
++								t.Fatalf("success log = %q, want %q", event.Payload, want)
++							}
++						case <-time.After(time.Second):
++							t.Fatalf("no success log for %s", addr)
++						}
++					}
++
++					conn, err := dialer.DialContext(t.Context(), "udp", addr)
++					if err != nil {
++						t.Fatal(err)
++					}
++					defer conn.Close()
++					check()
++					if got := conn.RemoteAddr().String(); got != peer.String() {
++						t.Fatalf("bound peer = %s, want %s", got, peer)
++					}
++					if _, err := conn.Write([]byte{1}); err != nil {
++						t.Fatal(err)
++					}
++					if got := tc.proxy.packet.peer; got != peer {
++						t.Fatalf("bound datagram went to %s, want %s", got, peer)
++					}
++
++					pc, err := dialer.ListenPacket(t.Context(), "udp", addr)
++					if err != nil {
++						t.Fatal(err)
++					}
++					defer pc.Close()
++					check()
++				})
++			}
++		})
++	}
++}
++
++type managedTrafficHostMapper struct {
++	resolver.Enhancer
++	mapped, fake netip.Addr
++	host         string
++}
++
++func (m managedTrafficHostMapper) MappingEnabled() bool { return true }
++func (m managedTrafficHostMapper) IsFakeIP(ip netip.Addr) bool {
++	return m.fake.IsValid() && ip == m.fake
++}
++func (m managedTrafficHostMapper) FindHostByIP(ip netip.Addr) (string, bool) {
++	return m.host, m.mapped.IsValid() && ip == m.mapped
++}
++
++type managedTrafficResolver struct {
++	resolver.Resolver
++	ips map[string]netip.Addr
++}
++
++func (r managedTrafficResolver) Invalid() bool { return true }
++func (r managedTrafficResolver) LookupIP(_ context.Context, host string) ([]netip.Addr, error) {
++	if ip, ok := r.ips[host]; ok {
++		return []netip.Addr{ip}, nil
++	}
++	return nil, resolver.ErrIPNotFound
++}
++func (r managedTrafficResolver) LookupIPv4(ctx context.Context, host string) ([]netip.Addr, error) {
++	return r.LookupIP(ctx, host)
++}
++
++type managedTrafficProxy struct {
++	C.Proxy
++	chain        C.Chain
++	resolveAgain netip.Addr
++	dialed       C.Metadata
++	packet       *managedTrafficPacketConn
++}
++
++func (p *managedTrafficProxy) SupportUDP() bool { return true }
++func (p *managedTrafficProxy) ListenPacketContext(_ context.Context, m *C.Metadata) (C.PacketConn, error) {
++	p.dialed = *m
++	if m.Host != "" && p.resolveAgain.IsValid() {
++		m.DstIP = p.resolveAgain
++	}
++	p.packet = &managedTrafficPacketConn{chain: p.chain}
++	return p.packet, nil
++}
++
++type managedTrafficPacketConn struct {
++	C.PacketConn
++	chain C.Chain
++	peer  netip.AddrPort
++}
++
++func (p *managedTrafficPacketConn) Chains() C.Chain           { return p.chain }
++func (p *managedTrafficPacketConn) ProviderChains() C.Chain   { return nil }
++func (p *managedTrafficPacketConn) RemoteDestination() string { return "" }
++func (p *managedTrafficPacketConn) Close() error              { return nil }
++func (p *managedTrafficPacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
++	p.peer = addr.(*net.UDPAddr).AddrPort()
++	return len(b), nil
++}
+--- /dev/null
++++ b/tunnel/mishka_ingress_route_test.go
+@@ -0,0 +1,179 @@
++package tunnel
++
++import (
++	"context"
++	"encoding/hex"
++	"net"
++	"net/netip"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/common/net/packet"
++	"github.com/metacubex/mihomo/common/utils"
++	"github.com/metacubex/mihomo/component/resolver"
++	"github.com/metacubex/mihomo/component/sniffer"
++	C "github.com/metacubex/mihomo/constant"
++	S "github.com/metacubex/mihomo/constant/sniffer"
++
++	"mishka_core/embedctx"
++)
++
++func TestManagedIngressKeepsRealDestinationThroughSniffOverride(t *testing.T) {
++	const sniffedHost = "www.google.com"
++	v4 := netip.MustParseAddr("100.64.1.5")
++	v6 := netip.MustParseAddr("fd7a:115c:a1e0::5")
++	fakeIP := netip.MustParseAddr("198.18.0.5")
++	aliasTarget := netip.MustParseAddr("192.0.2.5")
++	ports, err := utils.NewUnsignedRanges[uint16]("443")
++	if err != nil {
++		t.Fatal(err)
++	}
++	dispatcher, err := sniffer.NewDispatcher(&sniffer.Config{
++		Enable:      true,
++		ParsePureIp: true,
++		ForceDomain: []C.DomainMatcher{sniffTestDomain("fake-alias.test")},
++		Sniffers: map[S.Type]sniffer.SnifferConfig{
++			S.HTTP: {Ports: ports, OverrideDest: true},
++			S.QUIC: {Ports: ports, OverrideDest: true},
++		},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	ctx, cancel := context.WithCancel(t.Context())
++	embedctx.Set(ctx)
++	oldStatus, oldRoute, oldMapper := status.Load(), vpnDestination.Load(), resolver.DefaultHostMapper
++	oldDispatcher, oldSniffing, oldProxies, oldMode := snifferDispatcher, sniffingEnable, proxies, mode
++	t.Cleanup(func() {
++		cancel()
++		embedctx.Drain()
++		embedctx.Set(context.Background())
++		status.Store(oldStatus)
++		vpnDestination.Store(oldRoute)
++		resolver.DefaultHostMapper = oldMapper
++		snifferDispatcher, sniffingEnable, proxies, mode = oldDispatcher, oldSniffing, oldProxies, oldMode
++	})
++	OnRunning()
++	snifferDispatcher, sniffingEnable = dispatcher, true
++	resolver.DefaultHostMapper = managedTrafficHostMapper{fake: fakeIP, mapped: fakeIP, host: "fake-alias.test"}
++	managed := &sniffIngressProxy{aliasTarget: aliasTarget, dials: make(chan C.Metadata, 1), writes: make(chan netip.AddrPort, 1)}
++	ordinary := &sniffIngressProxy{dials: make(chan C.Metadata, 1)}
++	mode, proxies = Direct, map[string]C.Proxy{"DIRECT": ordinary}
++	SetVPNDestination(func(m *C.Metadata) C.Proxy {
++		if m.DstIP == v4 || m.DstIP == v6 || m.DstIP == fakeIP || m.Host == sniffedHost && !m.Resolved() && m.SniffHost == sniffedHost {
++			// Only the Fake-IP case should reach this hostname match. The
++			// real-IP cases also assert what the managed proxy dials.
++			return managed
++		}
++		return nil
++	})
++	quicInitial, err := hex.DecodeString(sniffTestQUICInitial)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, network := range []C.NetWork{C.TCP, C.UDP} {
++		for _, ip := range []netip.Addr{v4, v6, fakeIP} {
++			t.Run(network.String()+"/"+ip.String(), func(t *testing.T) {
++				metadata := &C.Metadata{NetWork: network, Type: C.TUN, SrcIP: netip.MustParseAddr("192.0.2.10"), SrcPort: 46012, DstIP: ip, DstPort: 443}
++				if network == C.TCP {
++					server, client := net.Pipe()
++					defer client.Close()
++					go func() {
++						defer client.Close()
++						_, _ = client.Write([]byte("GET / HTTP/1.1\r\nHost: " + sniffedHost + "\r\n\r\n"))
++					}()
++					Tunnel.HandleTCPConn(server, metadata)
++				} else {
++					Tunnel.HandleUDPPacket(sniffIngressPacket{quicInitial}, metadata)
++				}
++				wantIP, wantHost := ip, ""
++				if ip == fakeIP {
++					wantIP, wantHost = netip.Addr{}, sniffedHost
++				}
++				select {
++				case got := <-managed.dials:
++					if got.Host != wantHost || got.DstIP != wantIP || got.SniffHost != sniffedHost {
++						t.Fatalf("managed dial = %q / %s; sniffed %q; want %q / %s; sniffed %q", got.Host, got.DstIP, got.SniffHost, wantHost, wantIP, sniffedHost)
++					}
++				case got := <-ordinary.dials:
++					t.Fatalf("ordinary proxy received managed ingress: %+v", got)
++				case <-time.After(time.Second):
++					t.Fatal("no outbound dial")
++				}
++				if network == C.UDP {
++					if ip == fakeIP {
++						wantIP = aliasTarget
++					}
++					select {
++					case got := <-managed.writes:
++						if want := netip.AddrPortFrom(wantIP, 443); got != want {
++							t.Fatalf("datagram peer = %s, want %s", got, want)
++						}
++					case <-time.After(time.Second):
++						t.Fatal("no outbound datagram")
++					}
++				}
++			})
++		}
++	}
++}
++
++type sniffTestDomain string
++
++func (m sniffTestDomain) MatchDomain(host string) bool { return host == string(m) }
++
++type sniffIngressProxy struct {
++	C.Proxy
++	aliasTarget netip.Addr
++	dials       chan C.Metadata
++	writes      chan netip.AddrPort
++}
++
++func (*sniffIngressProxy) Name() string     { return "sniff-test" }
++func (*sniffIngressProxy) SupportUDP() bool { return true }
++func (p *sniffIngressProxy) DialContext(_ context.Context, m *C.Metadata) (C.Conn, error) {
++	p.dials <- *m
++	return nil, resolver.ErrIPNotFound
++}
++func (p *sniffIngressProxy) ListenPacketContext(_ context.Context, m *C.Metadata) (C.PacketConn, error) {
++	p.dials <- *m
++	if p.writes == nil {
++		return nil, resolver.ErrIPNotFound
++	}
++	if m.Host != "" {
++		m.DstIP = p.aliasTarget
++	}
++	pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
++	if err != nil {
++		return nil, err
++	}
++	return sniffIngressConn{EnhancePacketConn: packet.NewEnhancePacketConn(pc), writes: p.writes}, nil
++}
++
++type sniffIngressConn struct {
++	packet.EnhancePacketConn
++	writes chan<- netip.AddrPort
++}
++
++func (sniffIngressConn) Chains() C.Chain                           { return C.Chain{"sniff-test"} }
++func (sniffIngressConn) ProviderChains() C.Chain                   { return nil }
++func (sniffIngressConn) AppendToChains(C.ProxyAdapter)             {}
++func (sniffIngressConn) RemoteDestination() string                 { return "" }
++func (sniffIngressConn) ResolveUDP(context.Context, *C.Metadata) error { return resolver.ErrIPNotFound }
++
++func (c sniffIngressConn) WriteTo(b []byte, addr net.Addr) (int, error) {
++	c.writes <- addr.(*net.UDPAddr).AddrPort()
++	return len(b), nil
++}
++
++type sniffIngressPacket struct{ data []byte }
++
++func (p sniffIngressPacket) Data() []byte { return p.data }
++func (sniffIngressPacket) Drop()          {}
++func (sniffIngressPacket) LocalAddr() net.Addr {
++	return net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.10:46012"))
++}
++func (sniffIngressPacket) WriteBack([]byte, net.Addr) (int, error) { return 0, net.ErrClosed }
++
++// Single Initial packet carrying the www.google.com ClientHello, from the sniffer fixtures.
++const sniffTestQUICInitial = "cd0000000108f1fb7bcc78aa5e7203a8f86400421531fe825b19541876db6c55c38890cd73149d267a084afee6087304095417a3033df6a81bbb71d8512e7a3e16df1e277cae5df3182cb214b8fe982ba3fdffbaa9ffec474547d55945f0fddbeadfb0b5243890b2fa3da45169e2bd34ec04b2e29382f48d612b28432a559757504d158e9e505407a77dd34f4b60b8d3b555ee85aacd6648686802f4de25e7216b19e54c5f78e8a5963380c742d861306db4c16e4f7fc94957aa50b9578a0b61f1e406b2ad5f0cd3cd271c4d99476409797b0c3cb3efec256118912d4b7e4fd79d9cb9016b6e5eaa4f5e57b637b217755daf8968a4092bed0ed5413f5d04904b3a61e4064f9211b2629e5b52a89c7b19f37a713e41e27743ea6dfa736dfa1bb0a4b2bc8c8dc632c6ce963493a20c550e6fdb2475213665e9a85cfc394da9cec0cf41f0c8abed3fc83be5245b2b5aa5e825d29349f721d30774ef5bf965b540f3d8d98febe20956b1fc8fa047e10e7d2f921c9c6622389e02322e80621a1cf5264e245b7276966eb02932584e3f7038bd36aa908766ad3fb98344025dec18670d6db43a1c5daac00937fce7b7c7d61ff4e6efd01a2bdee0ee183108b926393df4f3d74bbcbb015f240e7e346b7d01c41111a401225ce3b095ab4623a5836169bf9599eeca79d1d2e9b2202b5960a09211e978058d6fc0484eff3e91ce4649a5e3ba15b906d334cf66e28d9ff575406e1ae1ac2febafd72870b6f5d58fc5fb949cb1f40feb7c1d9ce5e71b"

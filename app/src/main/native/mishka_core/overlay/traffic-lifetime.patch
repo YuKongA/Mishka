@@ -521,7 +521,57 @@
  		packet.Drop()
  	}
  }
-@@ -336,7 +355,7 @@
+@@ -294,6 +313,10 @@
+ }
+ 
+ func preHandleMetadata(metadata *C.Metadata) error {
++	return prepareMetadata(metadata, true)
++}
++
++func prepareMetadata(metadata *C.Metadata, resolveHosts bool) error {
+ 	// preprocess enhanced-mode metadata
+ 	if needLookupIP(metadata) {
+ 		host, exist := resolver.FindHostByIP(metadata.DstIP)
+@@ -304,11 +327,13 @@
+ 				// only clear dstIP if it is confirmed to be a fake IP
+ 				metadata.DstIP = netip.Addr{}
+ 				metadata.DNSMode = C.DNSFakeIP
+-			} else if node, ok := resolver.DefaultHosts.Search(host, false); ok {
+-				// redir-host should lookup the hosts
+-				metadata.DstIP, _ = node.RandIP()
+-			} else if node != nil && node.IsDomain {
+-				metadata.Host = node.Domain
++			} else if resolveHosts {
++				// Apply hosts overrides only when preparing to dial.
++				if node, ok := resolver.DefaultHosts.Search(host, false); ok {
++					metadata.DstIP, _ = node.RandIP()
++				} else if node != nil && node.IsDomain {
++					metadata.Host = node.Domain
++				}
+ 			}
+ 		} else if resolver.IsFakeIP(metadata.DstIP) {
+ 			return fmt.Errorf("fake DNS record %s missing", metadata.DstIP)
+@@ -321,7 +346,7 @@
+ 	return nil
+ }
+ 
+-func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err error) {
++func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, selection routeSelection, err error) {
+ 	if metadata.SpecialProxy != "" {
+ 		var exist bool
+ 		proxy, exist = proxies[metadata.SpecialProxy]
+@@ -340,10 +365,18 @@
+ 		resolved = true
+ 	}
+ 
++	route := vpnDestination.Load()
++	if p, selection, err := selectVPNProxy(route, metadata); p != nil || err != nil {
++		return p, nil, selection, err
++	}
++	// Reuse an IP obtained by a subscription rule, but don't resolve names
++	// that would otherwise be passed to the subscription as hostnames.
++	checkResolvedIP := route != nil && !metadata.Resolved()
++
  	helper := C.RuleMatchHelper{
  		ResolveIP: func() {
  			if !resolved && metadata.Host != "" && !metadata.Resolved() {
@@ -530,7 +580,17 @@
  				defer cancel()
  				ip, err := resolver.ResolveIP(ctx, metadata.Host)
  				if err != nil {
-@@ -411,9 +430,10 @@
+@@ -413,14 +446,20 @@
+ 	// Rule
+ 	default:
+ 		proxy, rule, err = match(metadata, helper)
++		if err == nil && checkResolvedIP && resolved && metadata.Resolved() && !resolver.IsFakeIP(metadata.DstIP) {
++			if p, selection, err := selectVPNProxy(route, metadata); p != nil || err != nil {
++				return p, nil, selection, err
++			}
++		}
+ 	}
+ 	return
  }
  
  // processUDP starts a loop to handle udp packet
@@ -544,16 +604,64 @@
  	}
  }
  
-@@ -464,7 +484,7 @@
+@@ -438,17 +477,22 @@
+ 	}
+ 	fixMetadata(metadata) // fix some metadata not set via metadata.SetRemoteAddr or metadata.SetRemoteAddress
+ 
+-	if err := preHandleMetadata(metadata.Clone()); err != nil { // precheck without modify metadata
++	prepared := metadata.Clone()
++	if err := prepareMetadata(prepared, false); err != nil { // precheck without resolving hosts
+ 		packet.Drop()
+ 		log.Debugln("[Metadata PreHandle] error: %s", err)
+ 		return
+ 	}
+ 
+-	key := packet.Key()
++	var dispatcher *sniffer.Dispatcher
++	if sniffingEnable {
++		dispatcher = snifferDispatcher
++	}
++	key := udpNATKey(packet.Key(), metadata, prepared, dispatcher, vpnDestination.Load())
+ 	sender, loaded := natTable.GetOrCreate(key, func() C.PacketSender {
+ 		sender := newPacketSender()
+-		if sniffingEnable && snifferDispatcher.Enable() {
+-			return snifferDispatcher.UDPSniff(packet, sender)
++		if dispatcher.Enable() {
++			return dispatcher.UDPSniff(packet, sender)
+ 		}
+ 		return sender
+ 	})
+@@ -464,14 +508,17 @@
+ 
+ 			_ = preHandleMetadata(metadata) // error was pre-checked
+ 
+-			proxy, rule, err := resolveMetadata(metadata)
++			proxy, rule, selection, err := resolveIngressMetadata(metadata, originMetadata.DstIP)
+ 			if err != nil {
+ 				log.Warnln("[UDP] Parse metadata failed: %s", err.Error())
+ 				return nil, nil, err
  			}
  
- 			dialMetadata := metadata.Pure()
+-			dialMetadata := metadata.Pure()
 -			ctx, cancel := context.WithTimeout(context.Background(), C.DefaultUDPTimeout)
++			dialMetadata := selection.destinationForDial(metadata)
++			if selection == ordinaryRoute {
++				dialMetadata = metadata.Pure()
++			}
 +			ctx, cancel := context.WithTimeout(embedctx.Current(), C.DefaultUDPTimeout)
  			defer cancel()
  			rawPc, err := retry(ctx, func(ctx context.Context) (C.PacketConn, error) {
  				return proxy.ListenPacketContext(ctx, dialMetadata)
-@@ -482,11 +502,30 @@
+@@ -481,7 +528,7 @@
+ 			if err != nil {
+ 				return nil, nil, err
+ 			}
+-			logMetadata(metadata, rule, rawPc)
++			logMetadata(metadata, rule, rawPc, selection)
+ 
+ 			pc := statistic.NewUDPTracker(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, true)
+ 
+@@ -489,11 +536,30 @@
  			oAddrPort := dialMetadata.AddrPort()
  			writeBackProxy := nat.NewWriteBackProxy(packet)
  
@@ -585,7 +693,33 @@
  			pc, proxy, err := dial()
  			if err != nil {
  				sender.Close()
-@@ -571,7 +610,7 @@
+@@ -523,6 +589,7 @@
+ 	}
+ 	fixMetadata(metadata) // fix some metadata not set via metadata.SetRemoteAddr or metadata.SetRemoteAddress
+ 
++	ingressIP := metadata.DstIP
+ 	preHandleFailed := false
+ 	if err := preHandleMetadata(metadata); err != nil {
+ 		log.Debugln("[Metadata PreHandle] error: %s", err)
+@@ -558,14 +625,14 @@
+ 		}()
+ 	}
+ 
+-	proxy, rule, err := resolveMetadata(metadata)
++	proxy, rule, selection, err := resolveIngressMetadata(metadata, ingressIP)
+ 	if err != nil {
+ 		log.Warnln("[Metadata] parse failed: %s", err.Error())
+ 		return
+ 	}
+ 
+-	dialMetadata := metadata
+-	if len(metadata.Host) > 0 {
++	dialMetadata := selection.destinationForDial(metadata)
++	if selection == ordinaryRoute && len(metadata.Host) > 0 {
+ 		if node, ok := resolver.DefaultHosts.Search(metadata.Host, false); ok {
+ 			if dstIp, _ := node.RandIP(); !resolver.IsFakeIP(dstIp) {
+ 				dialMetadata.DstIP = dstIp
+@@ -578,7 +645,7 @@
  	var peekBytes []byte
  	var peekLen int
  
@@ -594,7 +728,7 @@
  	defer cancel()
  	remoteConn, err := retry(ctx, func(ctx context.Context) (remoteConn C.Conn, err error) {
  		remoteConn, err = proxy.DialContext(ctx, dialMetadata)
-@@ -592,6 +631,9 @@
+@@ -599,6 +666,9 @@
  					remoteConn = nil
  				}
  			}()
@@ -604,7 +738,28 @@
  			peekMutex.Lock()
  			defer peekMutex.Unlock()
  			peekBytes, _ = conn.Peek(conn.Buffered())
-@@ -695,7 +737,7 @@
+@@ -617,7 +687,7 @@
+ 	if err != nil {
+ 		return
+ 	}
+-	logMetadata(metadata, rule, remoteConn)
++	logMetadata(metadata, rule, remoteConn, selection)
+ 
+ 	remoteConn = statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, true)
+ 	defer func(remoteConn C.Conn) {
+@@ -639,9 +709,9 @@
+ 	}
+ }
+ 
+-func logMetadata(metadata *C.Metadata, rule C.Rule, remoteConn C.Connection) {
++func logMetadata(metadata *C.Metadata, rule C.Rule, remoteConn C.Connection, selection routeSelection) {
+ 	switch {
+-	case metadata.SpecialProxy != "":
++	case metadata.SpecialProxy != "" || selection != ordinaryRoute:
+ 		log.Infoln("[%s] %s --> %s using %s", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.RemoteAddress(), remoteConn.Chains().String())
+ 	case rule != nil:
+ 		if rule.Payload() != "" {
+@@ -702,7 +772,7 @@
  				return rematchProxy, rematchRule, nil
  			}
  			rematchChain = append(rematchChain, rematchProxy.Name())
@@ -613,6 +768,16 @@
  			if conn != nil {
  				_ = conn.Close()
  			}
+@@ -740,6 +810,9 @@
+ 	if errors.Is(err, loopback.ErrReject) {
+ 		return true
+ 	}
++	if errors.Is(err, ErrManagedRouteUnavailable) {
++		return true
++	}
+ 	return false
+ }
+ 
 --- a/tunnel/statistic/manager.go
 +++ b/tunnel/statistic/manager.go
 @@ -2,7 +2,10 @@
