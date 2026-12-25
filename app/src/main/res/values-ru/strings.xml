@@ -366,15 +366,7 @@
     <string name="settings_theme_pager_gesture_native">По умолчанию</string>
     <string name="settings_theme_pager_gesture_cross_axis">Межосевой перехват</string>
     <string name="settings_theme_palette_style">Цветовая палитра</string>
-    <string name="settings_theme_palette_tonal_spot">Тональная (TonalSpot)</string>
-    <string name="settings_theme_palette_neutral">Нейтральная (Neutral)</string>
-    <string name="settings_theme_palette_vibrant">Насыщенная (Vibrant)</string>
-    <string name="settings_theme_palette_expressive">Выразительная (Expressive)</string>
-    <string name="settings_theme_palette_rainbow">Радуга (Rainbow)</string>
-    <string name="settings_theme_palette_fruit_salad">Фруктовый салат (FruitSalad)</string>
-    <string name="settings_theme_palette_monochrome">Монохромная (Monochrome)</string>
-    <string name="settings_theme_palette_fidelity">Точная (Fidelity)</string>
-    <string name="settings_theme_palette_content">Контентная (Content)</string>
+    <string name="settings_theme_color_spec">Спецификация цвета</string>
     <string name="settings_theme_pure_black">Чисто черный фон</string>
     <string name="settings_theme_pure_black_summary">Использовать абсолютно черный фон (AMOLED) в темной теме</string>
     <string name="settings_theme_accent_title">Акцентный цвет</string>

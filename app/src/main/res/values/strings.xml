@@ -443,15 +443,7 @@
     <string name="settings_theme_pager_gesture_native">Default</string>
     <string name="settings_theme_pager_gesture_cross_axis">Cross-axis</string>
     <string name="settings_theme_palette_style">Color Style</string>
-    <string name="settings_theme_palette_tonal_spot">Tonal Spot (TonalSpot)</string>
-    <string name="settings_theme_palette_neutral">Neutral (Neutral)</string>
-    <string name="settings_theme_palette_vibrant">Vibrant (Vibrant)</string>
-    <string name="settings_theme_palette_expressive">Expressive (Expressive)</string>
-    <string name="settings_theme_palette_rainbow">Rainbow (Rainbow)</string>
-    <string name="settings_theme_palette_fruit_salad">Fruit Salad (FruitSalad)</string>
-    <string name="settings_theme_palette_monochrome">Monochrome (Monochrome)</string>
-    <string name="settings_theme_palette_fidelity">Fidelity (Fidelity)</string>
-    <string name="settings_theme_palette_content">Content (Content)</string>
+    <string name="settings_theme_color_spec">Color Spec</string>
     <string name="settings_theme_pure_black">Pure Black Background</string>
     <string name="settings_theme_pure_black_summary">Use a pure black background in dark mode</string>
     <string name="settings_theme_accent_title">Accent Color</string>

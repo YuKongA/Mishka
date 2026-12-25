@@ -74,6 +74,7 @@ object StorageKeys {
     const val THEME_PURE_BLACK = "theme_pure_black"
     const val THEME_MONET = "theme_monet"
     const val THEME_PALETTE_STYLE = "theme_palette_style"
+    const val THEME_COLOR_SPEC = "theme_color_spec"
     const val THEME_ACCENT_COLOR = "theme_accent_color"
     const val THEME_BLUR = "theme_blur"
     const val THEME_BLUR_STYLE = "theme_blur_style"

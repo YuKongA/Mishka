@@ -3,7 +3,6 @@ package top.yukonga.mishka.ui.theme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import top.yukonga.mishka.R
-import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 
 // 主题枚举 → 用户可见名称的唯一映射，避免多处 when 漂移
@@ -32,21 +31,6 @@ fun ThemeAccentColor.label(): String = stringResource(
         ThemeAccentColor.Yellow -> R.string.settings_theme_accent_yellow
         ThemeAccentColor.Green -> R.string.settings_theme_accent_green
         ThemeAccentColor.Teal -> R.string.settings_theme_accent_teal
-    },
-)
-
-@Composable
-fun ThemePaletteStyle.label(): String = stringResource(
-    when (this) {
-        ThemePaletteStyle.Neutral -> R.string.settings_theme_palette_neutral
-        ThemePaletteStyle.Vibrant -> R.string.settings_theme_palette_vibrant
-        ThemePaletteStyle.Expressive -> R.string.settings_theme_palette_expressive
-        ThemePaletteStyle.Rainbow -> R.string.settings_theme_palette_rainbow
-        ThemePaletteStyle.FruitSalad -> R.string.settings_theme_palette_fruit_salad
-        ThemePaletteStyle.Monochrome -> R.string.settings_theme_palette_monochrome
-        ThemePaletteStyle.Fidelity -> R.string.settings_theme_palette_fidelity
-        ThemePaletteStyle.Content -> R.string.settings_theme_palette_content
-        else -> R.string.settings_theme_palette_tonal_spot
     },
 )
 

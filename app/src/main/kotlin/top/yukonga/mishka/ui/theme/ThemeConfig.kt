@@ -19,6 +19,7 @@ data class ThemeConfig(
     val pureBlack: Boolean = false,
     val useMonet: Boolean = false,
     val paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TonalSpot,
+    val colorSpec: ThemeColorSpec = ThemeColorSpec.Spec2025,
     val accentColor: ThemeAccentColor = ThemeAccentColor.Default,
     val blurEnabled: Boolean = true,
     val topBarBlurStyle: TopBarBlurStyle = TopBarBlurStyle.Gaussian,
@@ -62,11 +63,11 @@ private fun rememberThemeController(config: ThemeConfig, isDark: Boolean): Theme
         config.accentColor == ThemeAccentColor.Default -> platformDynamicColors(isDark).primary
         else -> config.accentColor.seedColor
     }
-    return remember(colorSchemeMode, keyColor, config.paletteStyle) {
+    return remember(colorSchemeMode, keyColor, config.paletteStyle, config.colorSpec) {
         ThemeController(
             colorSchemeMode = colorSchemeMode,
             keyColor = keyColor,
-            colorSpec = ThemeColorSpec.Spec2025,
+            colorSpec = config.colorSpec,
             paletteStyle = config.paletteStyle,
         )
     }
@@ -129,6 +130,11 @@ val ThemePaletteStyles: List<ThemePaletteStyle> = ThemePaletteStyle.entries.toLi
 fun themePaletteStyleFromStorage(value: String): ThemePaletteStyle =
     ThemePaletteStyles.firstOrNull { it.name == value } ?: ThemePaletteStyle.TonalSpot
 
+val ThemeColorSpecs: List<ThemeColorSpec> = ThemeColorSpec.entries.toList()
+
+fun themeColorSpecFromStorage(value: String): ThemeColorSpec =
+    ThemeColorSpecs.firstOrNull { it.name == value } ?: ThemeColorSpec.Spec2025
+
 fun readThemeConfig(storage: PlatformStorage): ThemeConfig {
     val colorMode = when (storage.getString(StorageKeys.DARK_MODE, "system")) {
         "light" -> 1
@@ -141,6 +147,9 @@ fun readThemeConfig(storage: PlatformStorage): ThemeConfig {
         useMonet = storage.getString(StorageKeys.THEME_MONET, "false") == "true",
         paletteStyle = themePaletteStyleFromStorage(
             storage.getString(StorageKeys.THEME_PALETTE_STYLE, ThemePaletteStyle.TonalSpot.name),
+        ),
+        colorSpec = themeColorSpecFromStorage(
+            storage.getString(StorageKeys.THEME_COLOR_SPEC, ThemeColorSpec.Spec2025.name),
         ),
         accentColor = ThemeAccentColor.fromStorage(
             storage.getString(StorageKeys.THEME_ACCENT_COLOR, ThemeAccentColor.Default.storageValue),
@@ -177,6 +186,7 @@ fun writeThemeConfig(storage: PlatformStorage, config: ThemeConfig) {
     storage.putString(StorageKeys.THEME_PURE_BLACK, config.pureBlack.toString())
     storage.putString(StorageKeys.THEME_MONET, config.useMonet.toString())
     storage.putString(StorageKeys.THEME_PALETTE_STYLE, config.paletteStyle.name)
+    storage.putString(StorageKeys.THEME_COLOR_SPEC, config.colorSpec.name)
     storage.putString(StorageKeys.THEME_ACCENT_COLOR, config.accentColor.storageValue)
     storage.putString(StorageKeys.THEME_BLUR, config.blurEnabled.toString())
     storage.putString(StorageKeys.THEME_BLUR_STYLE, config.topBarBlurStyle.storageValue)

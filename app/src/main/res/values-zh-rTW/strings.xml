@@ -439,15 +439,7 @@
     <string name="settings_theme_pager_gesture_native">預設</string>
     <string name="settings_theme_pager_gesture_cross_axis">跨軸攔截</string>
     <string name="settings_theme_palette_style">色彩風格</string>
-    <string name="settings_theme_palette_tonal_spot">色調點（TonalSpot）</string>
-    <string name="settings_theme_palette_neutral">中性（Neutral）</string>
-    <string name="settings_theme_palette_vibrant">鮮明（Vibrant）</string>
-    <string name="settings_theme_palette_expressive">表現力（Expressive）</string>
-    <string name="settings_theme_palette_rainbow">彩虹（Rainbow）</string>
-    <string name="settings_theme_palette_fruit_salad">水果沙拉（FruitSalad）</string>
-    <string name="settings_theme_palette_monochrome">單色（Monochrome）</string>
-    <string name="settings_theme_palette_fidelity">保真（Fidelity）</string>
-    <string name="settings_theme_palette_content">內容（Content）</string>
+    <string name="settings_theme_color_spec">色彩規範</string>
     <string name="settings_theme_pure_black">純黑背景</string>
     <string name="settings_theme_pure_black_summary">深色模式下使用純黑背景</string>
     <string name="settings_theme_accent_title">強調色</string>

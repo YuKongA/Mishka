@@ -429,7 +429,7 @@ class BackupManager(
             StorageKeys.APP_PROXY_MODE,
             StorageKeys.PROXY_NODE_SORT_OPTION, StorageKeys.PROXY_GROUP_SHOW_ICONS, StorageKeys.PROXY_NODE_SINGLE_COLUMN,
             StorageKeys.DARK_MODE, StorageKeys.THEME_PURE_BLACK, StorageKeys.THEME_MONET, StorageKeys.THEME_PALETTE_STYLE,
-            StorageKeys.THEME_ACCENT_COLOR, StorageKeys.THEME_BLUR, StorageKeys.THEME_BLUR_STYLE,
+            StorageKeys.THEME_COLOR_SPEC, StorageKeys.THEME_ACCENT_COLOR, StorageKeys.THEME_BLUR, StorageKeys.THEME_BLUR_STYLE,
             StorageKeys.THEME_FLOATING_BOTTOM_BAR_STYLE, StorageKeys.THEME_PAGER_GESTURE_MODE,
             StorageKeys.THEME_DENSITY_SCALE, StorageKeys.NAV_RAIL_EXPANDED, StorageKeys.DYNAMIC_NOTIFICATION,
             StorageKeys.PREDICTIVE_BACK, StorageKeys.SWIPE_DISMISS, StorageKeys.HIDE_TASK_CARD,
