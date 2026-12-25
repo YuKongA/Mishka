@@ -61,6 +61,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -217,7 +219,7 @@ private fun mainTabs(showTailscale: Boolean): List<MainTab> =
     if (showTailscale) MainTab.entries else MainTab.entries.filterNot { it == MainTab.Tailscale }
 
 @Composable
-private fun rememberMainNavigationItems(tabs: List<MainTab>): List<NavigationItem> {
+private fun rememberMainNavigationItems(tabs: List<MainTab>): ImmutableList<NavigationItem> {
     val home = stringResource(R.string.nav_home)
     val proxy = stringResource(R.string.nav_proxy)
     val subscription = stringResource(R.string.nav_subscription)
@@ -232,7 +234,7 @@ private fun rememberMainNavigationItems(tabs: List<MainTab>): List<NavigationIte
                 MainTab.Tailscale -> NavigationItem(label = tailscale, icon = AppSymbols.Device)
                 MainTab.Settings -> NavigationItem(label = settings, icon = AppSymbols.AppSettings)
             }
-        }
+        }.toImmutableList()
     }
 }
 

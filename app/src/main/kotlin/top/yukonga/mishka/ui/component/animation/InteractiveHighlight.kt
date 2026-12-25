@@ -84,7 +84,8 @@ internal class InteractiveHighlight(
         drawContent()
     }
 
-    val gestureModifier: Modifier = Modifier.pointerInput(animationScope) {
+    // 按实例重建手势协程，避免外部重建 InteractiveHighlight 后光斑动画停在旧实例。
+    val gestureModifier: Modifier = Modifier.pointerInput(this) {
         inspectDragGestures(
             onDragStart = { down ->
                 startPosition = down.position
