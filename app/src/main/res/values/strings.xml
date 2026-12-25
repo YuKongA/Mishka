@@ -166,9 +166,9 @@
 
     <!-- Home - Bottom Cards -->
     <string name="home_subscription">Subscription</string>
-    <string name="home_app_process">App process</string>
-    <string name="home_cpu_one_core">CPU · 1 core</string>
-    <string name="home_memory_pss">Memory · PSS</string>
+    <string name="home_app_usage">Usage</string>
+    <string name="home_cpu">CPU</string>
+    <string name="home_memory">Memory</string>
     <string name="home_used">Used</string>
     <string name="home_total">Total</string>
     <string name="home_subscription_provider_traffic">Proxy Providers</string>

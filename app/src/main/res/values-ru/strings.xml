@@ -166,9 +166,9 @@
 
     <!-- Home - Bottom Cards -->
     <string name="home_subscription">Подписка</string>
-    <string name="home_app_process">Процесс приложения</string>
-    <string name="home_cpu_one_core">ЦП · 1 ядро</string>
-    <string name="home_memory_pss">Память · PSS</string>
+    <string name="home_app_usage">Ресурсы</string>
+    <string name="home_cpu">ЦП</string>
+    <string name="home_memory">Память</string>
     <string name="home_used">Использовано</string>
     <string name="home_total">Всего</string>
     <string name="home_subscription_provider_traffic">Провайдеры прокси</string>

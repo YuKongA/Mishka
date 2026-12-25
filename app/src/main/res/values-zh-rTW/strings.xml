@@ -165,9 +165,9 @@
 
     <!-- Home - Bottom Cards -->
     <string name="home_subscription">訂閱</string>
-    <string name="home_app_process">應用程式處理程序</string>
-    <string name="home_cpu_one_core">CPU · 單核心</string>
-    <string name="home_memory_pss">記憶體 · PSS</string>
+    <string name="home_app_usage">佔用</string>
+    <string name="home_cpu">CPU</string>
+    <string name="home_memory">記憶體</string>
     <string name="home_used">已用</string>
     <string name="home_total">總量</string>
     <string name="home_subscription_provider_traffic">代理提供者</string>

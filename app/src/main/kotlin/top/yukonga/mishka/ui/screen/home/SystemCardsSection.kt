@@ -114,19 +114,26 @@ internal fun SystemCardsContent(
                 .fillMaxHeight(),
             insideMargin = PaddingValues(16.dp),
         ) {
-            Text(
-                text = stringResource(R.string.home_app_process),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.home_app_usage),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                BadgeLabel("APP")
+            }
             InfoRow(
-                stringResource(R.string.home_cpu_one_core),
+                stringResource(R.string.home_cpu),
                 systemInfo.cpuUsage,
                 Modifier.padding(top = 8.dp),
             )
             InfoRow(
-                stringResource(R.string.home_memory_pss),
+                stringResource(R.string.home_memory),
                 systemInfo.memoryPss,
                 Modifier.padding(top = 4.dp),
             )
