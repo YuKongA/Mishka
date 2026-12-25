@@ -229,6 +229,50 @@ class ProxyServiceController(private val context: Context) {
         }
     }
 
+    internal fun connectTailscaleExternal(configChanged: Boolean): ExternalProxyOutcome {
+        if (!canStartStandaloneTailscale()) return ExternalProxyOutcome.StartRejected
+        val current = status.value
+        val id = startableSessionId() ?: return ExternalProxyOutcome.StartRejected
+        return when (current.state) {
+            ProxyState.Running -> {
+                if (!needsTailscaleConnectReload(current, TailscaleRuntime.state.value.phase, id, configChanged)) {
+                    ExternalProxyOutcome.AlreadyRunning
+                } else {
+                    if (!hasVpnPermission()) return ExternalProxyOutcome.NeedVpnPermission(id)
+                    if (restartWhenReady()) ExternalProxyOutcome.Restarted else ExternalProxyOutcome.Busy
+                }
+            }
+
+            ProxyState.Starting -> {
+                if (!configChanged) {
+                    ExternalProxyOutcome.Busy
+                } else {
+                    if (!hasVpnPermission()) return ExternalProxyOutcome.NeedVpnPermission(id)
+                    if (restartWhenReady()) ExternalProxyOutcome.Restarted else ExternalProxyOutcome.Busy
+                }
+            }
+
+            ProxyState.Stopping, ProxyState.Stopped, ProxyState.Error -> {
+                if (!hasVpnPermission()) return ExternalProxyOutcome.NeedVpnPermission(id)
+                startValidated(id)
+                ExternalProxyOutcome.Started
+            }
+        }
+    }
+
+    internal fun disconnectTailscaleExternal(): ExternalProxyOutcome {
+        val current = status.value
+        val active = current.state == ProxyState.Running ||
+            current.state == ProxyState.Starting ||
+            current.state == ProxyState.Stopping
+        if (!active) return ExternalProxyOutcome.NotRunning
+        if (current.standaloneTailscale || !hasStartableSession()) {
+            stop()
+            return ExternalProxyOutcome.Stopped
+        }
+        return if (restartWhenReady()) ExternalProxyOutcome.Restarted else ExternalProxyOutcome.Busy
+    }
+
     // 后台与系统恢复入口没有 Activity，不能自行弹出授权框。
     internal fun prepareVpnStart(subscriptionId: String?): String? =
         resolveStartSubscriptionId(subscriptionId)?.let(::authorizeVpnStart)
@@ -363,6 +407,21 @@ class ProxyServiceController(private val context: Context) {
         const val EXTRA_SUBSCRIPTION_ID = "subscription_id"
         internal const val STANDALONE_ID = "@tailscale"
     }
+}
+
+internal fun needsTailscaleConnectReload(
+    vpn: ProxyServiceStatus,
+    tailscalePhase: TailscalePhase,
+    targetSessionId: String,
+    configChanged: Boolean,
+): Boolean {
+    if (configChanged) return true
+    if (vpn.state == ProxyState.Starting) return false
+    val wantStandalone = targetSessionId == ProxyServiceController.STANDALONE_ID
+    return !vpn.tailscaleEnabled ||
+        vpn.standaloneTailscale != wantStandalone ||
+        tailscalePhase == TailscalePhase.Error ||
+        tailscalePhase == TailscalePhase.Stopped
 }
 
 internal inline fun resolveVpnSessionId(

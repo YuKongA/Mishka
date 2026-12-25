@@ -89,6 +89,11 @@ class AppFunctionsController(
             MishkaAppFunctionService.FUNCTION_ID_LIST_RULES,
             MishkaAppFunctionService.FUNCTION_ID_UPDATE_PROVIDERS,
             MishkaAppFunctionService.FUNCTION_ID_GET_RECENT_LOGS,
+            MishkaAppFunctionService.FUNCTION_ID_GET_TAILSCALE_STATUS,
+            MishkaAppFunctionService.FUNCTION_ID_LIST_TAILSCALE_DEVICES,
+            MishkaAppFunctionService.FUNCTION_ID_PROBE_TAILSCALE_DEVICE,
+            MishkaAppFunctionService.FUNCTION_ID_SET_TAILSCALE_ENABLED,
+            MishkaAppFunctionService.FUNCTION_ID_SET_TAILSCALE_ROUTING,
         )
 
         fun isEnabled(storage: PlatformStorage): Boolean =

@@ -1,5 +1,5 @@
 <resources>
-    <string name="appfunctions_display_description">控制 VPN 代理开关、路由模式、分应用代理规则和代理组节点</string>
+    <string name="appfunctions_display_description">控制 VPN 代理与 Tailscale 组网开关、路由模式、分应用代理规则和代理组节点</string>
 
     <!-- Notification Channels -->
     <string name="channel_vpn_name">VPN 服务状态</string>

@@ -242,3 +242,87 @@ data class LogsSummary(
     /** Collected log entries in chronological order. */
     val entries: List<LogEntryItem>,
 )
+
+/** Snapshot of Mishka's managed Tailscale state, exit node status, and non-sensitive routing settings. */
+@AppFunctionSerializable(isDescribedByKDoc = true)
+data class TailscaleStatusSummary(
+    /** Whether the Tailscale master switch in General settings is enabled. */
+    val featureEnabled: Boolean,
+    /** Whether the Tailscale connection switch is currently enabled. */
+    val enabled: Boolean,
+    /** Whether standalone "Tailscale only" mode is enabled. */
+    val standaloneOnly: Boolean,
+    /** Runtime Tailscale phase: stopped, connecting, needs_login, connected, or error. */
+    val phase: String,
+    /** Underlying Android VPN service state: running, starting, stopping, stopped, or error. */
+    val vpnState: String,
+    /** Whether the active VPN session is running in standalone Tailscale mode without a subscription. */
+    val runningStandalone: Boolean,
+    /** Whether a signed-in Tailscale identity is saved on this device (credentials are never returned). */
+    val hasSavedIdentity: Boolean,
+    /** Local device tailnet IP address while connected, or empty if unavailable. */
+    val selfAddress: String,
+    /** Configured exit node target (node name, Tailscale IP, or auto:any), or empty when unset. */
+    val exitNodeConfigured: String,
+    /** Runtime exit node phase: inactive, pending, active, or error. */
+    val exitNodePhase: String,
+    /** Effective active exit node DNS name or IP, or empty when inactive. */
+    val exitNodeActive: String,
+    /** Whether LAN access is allowed while routing through an exit node. */
+    val exitNodeAllowLan: Boolean,
+    /** Whether subnet routes advertised by tailnet peers are accepted. */
+    val acceptRoutes: Boolean,
+    /** Normalized home subnet CIDRs configured for tailnet routing. */
+    val routes: List<String>,
+    /** Configured MagicDNS domain suffix (defaults to ts.net). */
+    val magicDnsSuffix: String,
+    /** Optional PendingIntent to open Mishka when browser sign-in (needs_login) is required. */
+    val authorizationIntent: PendingIntent?,
+)
+
+/** Summary of a peer visible in the connected tailnet. */
+@AppFunctionSerializable(isDescribedByKDoc = true)
+data class TailscaleDeviceItem(
+    /** Stable peer identifier. */
+    val id: String,
+    /** Peer hostname or display name. */
+    val name: String,
+    /** Primary tailnet IP address. */
+    val address: String,
+    /** MagicDNS fully qualified domain name without trailing dot, or empty. */
+    val dnsName: String,
+    /** Peer operating system reported by Tailscale (such as macOS, linux, windows, iOS, or android). */
+    val os: String,
+    /** Peer online status: online, offline, or unknown. */
+    val online: String,
+)
+
+/** Result of a TSMP reachability probe to a connected tailnet device. */
+@AppFunctionSerializable(isDescribedByKDoc = true)
+data class TailscaleProbeResult(
+    /** Stable peer identifier. */
+    val deviceId: String,
+    /** Display name of the probed device. */
+    val deviceName: String,
+    /** Probed tailnet IP address. */
+    val address: String,
+    /** Whether the peer responded to the TSMP probe. */
+    val reachable: Boolean,
+    /** Round-trip latency in milliseconds, or -1 if unreachable. */
+    val delayMs: Long,
+)
+
+/** Persisted non-sensitive Tailscale routing settings after an update. */
+@AppFunctionSerializable(isDescribedByKDoc = true)
+data class TailscaleRoutingConfig(
+    /** Configured exit node target, or empty when disabled. */
+    val exitNode: String,
+    /** Whether LAN access is allowed while using an exit node. */
+    val exitNodeAllowLan: Boolean,
+    /** Whether advertised subnet routes are accepted. */
+    val acceptRoutes: Boolean,
+    /** Normalized home subnet CIDRs configured for tailnet routing. */
+    val routes: List<String>,
+    /** Whether an active VPN session was scheduled to restart to apply these settings. */
+    val restartedProxy: Boolean,
+)

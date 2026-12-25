@@ -25,6 +25,7 @@ import top.yukonga.mishka.service.VpnPermissionActivity
 import top.yukonga.mishka.viewmodel.AppProxyViewModel
 import top.yukonga.mishka.viewmodel.LogViewModel
 import top.yukonga.mishka.viewmodel.ProxyViewModel
+import top.yukonga.mishka.viewmodel.TailscaleSettingsViewModel
 
 /**
  * Android AppFunctions 薄门面：只负责声明 KSP 扫描所需的函数签名与 KDoc，
@@ -49,6 +50,7 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
     private val appProxyViewModel: AppProxyViewModel by inject()
     private val proxyViewModel: ProxyViewModel by inject()
     private val logViewModel: LogViewModel by inject()
+    private val tailscaleViewModel: TailscaleSettingsViewModel by inject()
 
     private val proxyHandler by lazy {
         ProxyAppFunctionHandler(
@@ -81,6 +83,16 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
             connectionManager = connectionManager,
             proxyViewModel = proxyViewModel,
             logViewModel = logViewModel,
+        )
+    }
+
+    private val tailscaleHandler by lazy {
+        TailscaleAppFunctionHandler(
+            storage = storage,
+            serviceController = serviceController,
+            tailscaleViewModel = tailscaleViewModel,
+            createVpnPermissionIntent = ::createVpnPermissionIntent,
+            createMainActivityIntent = ::createMainActivityIntent,
         )
     }
 
@@ -346,6 +358,83 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
         sampleMs: Int = 1500,
         limit: Int = 50,
     ): LogsSummary = requireEnabled { diagnosticsHandler.getRecentLogs(level, sampleMs, limit) }
+
+    // === Tailscale Mesh ===
+
+    /**
+     * Retrieves the current managed Tailscale status, local tailnet IP, exit node state, and non-sensitive routing settings.
+     *
+     * Credentials (auth keys), control server URLs, and login URLs are never returned.
+     *
+     * @return Current [TailscaleStatusSummary].
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun getTailscaleStatus(): TailscaleStatusSummary =
+        requireEnabled { tailscaleHandler.getTailscaleStatus() }
+
+    /**
+     * Lists peers currently visible in the connected tailnet, optionally filtered by keyword or online state.
+     *
+     * Requires the Tailscale master switch in Mishka General settings to be enabled and Tailscale to be connected.
+     *
+     * @param query Optional case-insensitive substring matching device name, tailnet IP, MagicDNS name, OS, or ID.
+     * @param onlineOnly When true, returns only devices currently marked online. Defaults to false.
+     * @return List of [TailscaleDeviceItem] peers.
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun listTailscaleDevices(
+        query: String? = null,
+        onlineOnly: Boolean = false,
+    ): List<TailscaleDeviceItem> = requireEnabled { tailscaleHandler.listTailscaleDevices(query, onlineOnly) }
+
+    /**
+     * Probes reachability and TSMP latency to a connected tailnet device by exact name, IP address, MagicDNS name, or ID.
+     *
+     * Call [listTailscaleDevices] first to obtain exact device names or tailnet IPs.
+     *
+     * @param deviceNameOrAddress Exact device ID, tailnet IP, MagicDNS name, or unambiguous device name.
+     * @return [TailscaleProbeResult] with reachability and latency in milliseconds.
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun probeTailscaleDevice(deviceNameOrAddress: String): TailscaleProbeResult =
+        requireEnabled { tailscaleHandler.probeTailscaleDevice(deviceNameOrAddress) }
+
+    /**
+     * Connects or disconnects Mishka's managed Tailscale session and optionally updates "Tailscale only" standalone mode.
+     *
+     * Requires the Tailscale master switch to already be enabled in Mishka General settings. Never modifies saved identity or control server settings.
+     *
+     * @param enabled True to connect Tailscale, false to disconnect it (stopping a standalone session or reloading a coexisting subscription).
+     * @param standaloneOnly Optional override for "Tailscale only" mode; pass null to keep the current setting.
+     * @return [ProxyActionResult] describing the resulting VPN transition or required authorization.
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun setTailscaleEnabled(
+        enabled: Boolean,
+        standaloneOnly: Boolean? = null,
+    ): ProxyActionResult = requireEnabled { tailscaleHandler.setTailscaleEnabled(enabled, standaloneOnly) }
+
+    /**
+     * Updates non-sensitive Tailscale routing settings (exit node, LAN access, accept-routes, and home subnet CIDRs).
+     *
+     * Omitted/null parameters preserve current values. Pass an empty string for [exitNode] to clear the exit node, or an empty list for [routes] to clear configured home subnets.
+     * Does not expose or modify auth keys, control server URLs, or saved identity.
+     *
+     * @param exitNode Optional exit node name, tailnet IP, `auto:any`, or empty string to disable; null keeps current value.
+     * @param exitNodeAllowLan Optional flag allowing local LAN access when an exit node is active; null keeps current value.
+     * @param acceptRoutes Optional flag enabling acceptance of advertised tailnet subnet routes; null keeps current value.
+     * @param routes Optional list of home subnet CIDRs (for example `192.168.1.0/24`); empty list clears all, null keeps current value.
+     * @return Updated [TailscaleRoutingConfig] reflecting persisted values and whether the active VPN session was reloaded.
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true, isEnabled = false)
+    suspend fun setTailscaleRouting(
+        exitNode: String? = null,
+        exitNodeAllowLan: Boolean? = null,
+        acceptRoutes: Boolean? = null,
+        routes: List<String>? = null,
+    ): TailscaleRoutingConfig = requireEnabled {
+        tailscaleHandler.setTailscaleRouting(exitNode, exitNodeAllowLan, acceptRoutes, routes)
+    }
 
     // 纵深防御：即使系统索引同步存在异步窗口或被外部强制启用，关闭开关后仍立即拒绝所有调用。
     private inline fun <T> requireEnabled(block: () -> T): T {

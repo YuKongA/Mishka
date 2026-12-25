@@ -1,5 +1,5 @@
 <resources>
-    <string name="appfunctions_display_description">Управление прокси VPN, режимом маршрутизации, правилами для приложений и группами прокси</string>
+    <string name="appfunctions_display_description">Управление прокси VPN, сетью Tailscale, режимом маршрутизации, правилами для приложений и группами прокси</string>
 
     <!-- Notification Channels -->
     <string name="channel_vpn_name">Состояние службы VPN</string>

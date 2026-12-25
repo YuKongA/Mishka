@@ -11,7 +11,6 @@ import kotlinx.coroutines.withContext
 import top.yukonga.mishka.R
 import top.yukonga.mishka.platform.PlatformStorage
 import top.yukonga.mishka.platform.ProxyServiceController
-import top.yukonga.mishka.platform.ProxyState
 import top.yukonga.mishka.platform.StorageKeys
 import top.yukonga.mishka.platform.TailscaleDevice
 import top.yukonga.mishka.platform.TailscaleRuntime
@@ -100,14 +99,7 @@ class TailscaleSettingsViewModel(
     }
 
     private fun stopTailscaleSession() {
-        val status = vpnStatus.value
-        if (status.standaloneTailscale || !serviceController.hasStartableSession()) {
-            if (status.state == ProxyState.Running || status.state == ProxyState.Starting || status.state == ProxyState.Stopping) {
-                serviceController.stop()
-            }
-        } else {
-            serviceController.restartWhenReady()
-        }
+        serviceController.disconnectTailscaleExternal()
     }
 
     internal fun signOut(onResult: (Boolean) -> Unit) {
