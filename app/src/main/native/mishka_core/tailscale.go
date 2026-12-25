@@ -48,6 +48,8 @@ func newTailscaleSession(ctx context.Context, settings *tailscaleSessionConfig, 
 	if err := checkWorkDir(settings.StateDir); err != nil {
 		return nil, fmt.Errorf("Tailscale state directory: %w", err)
 	}
+	// 必须在启动 tsnet 前检查磁盘身份，避免已注册节点重启遇 NeedsLogin 时误入登录直连。
+	enrolled := tailscaleEnrolled(settings.StateDir)
 	dnsName := "mishka-" + rand.Text()
 	var exitNode string
 	if standalone {
@@ -77,6 +79,7 @@ func newTailscaleSession(ctx context.Context, settings *tailscaleSessionConfig, 
 			node:      node,
 			requested: exitNode,
 			allowLAN:  settings.ExitNodeAllowLANAccess,
+			enrolled:  enrolled,
 			proxy:     session.proxy,
 		}
 	}

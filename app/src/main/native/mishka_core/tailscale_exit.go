@@ -6,12 +6,15 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -45,9 +48,37 @@ type tailscaleExit struct {
 	node      *outbound.Tailscale
 	requested string
 	allowLAN  bool
+	enrolled  bool
 	proxy     C.Proxy
 	state     atomic.Pointer[exitRoute]
 	stopDNS   func()
+}
+
+// 与 TailscaleIdentity.isSaved 一致：只有保存过已注册的 profile 时才写 _current-profile；
+// 状态文件存在但损坏或不可读时按已注册处理，宁可阻断也不回退直连。
+func tailscaleEnrolled(stateDir string) bool {
+	if stateDir == "" {
+		return false
+	}
+	path := filepath.Join(stateDir, "tailscaled.state")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	if !info.Mode().IsRegular() {
+		return true
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	var state struct {
+		CurrentProfile string `json:"_current-profile"`
+	}
+	if err := json.Unmarshal(data, &state); err != nil {
+		return true
+	}
+	return state.CurrentProfile != ""
 }
 
 type exitRoute struct {
@@ -138,7 +169,7 @@ func (e *tailscaleExit) observe(ctx context.Context) {
 					continue
 				}
 				authenticated = authenticated || st.BackendState == ipn.Running.String() || len(st.TailscaleIPs) != 0
-				phase, node := exitStatus(st, e.requested, automatic, authenticated)
+				phase, node := exitStatus(st, e.requested, automatic, e.enrolled, authenticated)
 				if phase == exitError && !automatic && st.BackendState == ipn.Running.String() {
 					e.selectRequestedNode(ctx, client, st, &requestedIP)
 				}
@@ -177,10 +208,13 @@ func (e *tailscaleExit) selectRequestedNode(ctx context.Context, client *local.C
 	}
 }
 
-func exitStatus(st *ipnstate.Status, requested string, automatic, authenticated bool) (exitPhase, string) {
+func exitStatus(st *ipnstate.Status, requested string, automatic, enrolled, authenticated bool) (exitPhase, string) {
 	if st.BackendState != ipn.Running.String() {
-		if !authenticated && st.BackendState == ipn.NeedsLogin.String() {
-			return exitLogin, ""
+		if st.BackendState == ipn.NeedsLogin.String() {
+			if !enrolled && !authenticated {
+				return exitLogin, ""
+			}
+			return exitError, ""
 		}
 		if authenticated {
 			return exitError, ""

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -229,26 +231,76 @@ func (p exitDNSTestProxy) DialContext(ctx context.Context, metadata *C.Metadata)
 
 func TestTailscaleExitReadiness(t *testing.T) {
 	ip := netip.MustParseAddr("100.64.0.2")
-	st := &ipnstate.Status{BackendState: ipn.NeedsLogin.String(), AuthURL: "https://example.test/login"}
-	assert := func(request string, automatic, authenticated bool, want exitPhase, wantName string) {
+	st := &ipnstate.Status{BackendState: ipn.Starting.String()}
+	assert := func(request string, automatic, enrolled, authenticated bool, want exitPhase, wantName string) {
 		t.Helper()
-		if phase, name := exitStatus(st, request, automatic, authenticated); phase != want || name != wantName {
-			t.Fatalf("%s: got (%d, %q), want (%d, %q)", st.BackendState, phase, name, want, wantName)
+		if phase, name := exitStatus(st, request, automatic, enrolled, authenticated); phase != want || name != wantName {
+			t.Fatalf("%s (enrolled=%t, authenticated=%t): got (%d, %q), want (%d, %q)",
+				st.BackendState, enrolled, authenticated, phase, name, want, wantName)
 		}
 	}
-	assert(ip.String(), false, false, exitLogin, "")
-	assert(ip.String(), false, true, exitError, "")
+	// 已注册节点正常重启启动中应停留在 pending（仍 RejectDrop），不提前报错。
+	assert(ip.String(), false, false, false, exitPending, "")
+	assert(ip.String(), false, true, false, exitPending, "")
+	assert(ip.String(), false, true, true, exitError, "")
+
+	st.BackendState = ipn.NeedsLogin.String()
+	st.AuthURL = "https://example.test/login"
+	assert(ip.String(), false, false, false, exitLogin, "")
+	// 已注册节点重启后若需要重新认证，不得回退到 exitLogin（DIRECT）。
+	assert(ip.String(), false, true, false, exitError, "")
+	assert(ip.String(), false, false, true, exitError, "")
+	assert(ip.String(), false, true, true, exitError, "")
+
 	st.BackendState = ipn.Running.String()
-	assert(ip.String(), false, true, exitError, "")
+	assert(ip.String(), false, true, true, exitError, "")
 	st.ExitNodeStatus = &ipnstate.ExitNodeStatus{ID: "exit", Online: true}
 	st.Peer = map[key.NodePublic]*ipnstate.PeerStatus{{}: {
 		ID: "exit", DNSName: "router.example.test.", TailscaleIPs: []netip.Addr{ip}, ExitNodeOption: true,
 	}}
-	assert(ip.String(), false, true, exitActive, "router.example.test")
-	assert("auto", true, true, exitActive, "router.example.test")
-	assert("100.64.0.9", false, true, exitError, "")
+	assert(ip.String(), false, true, true, exitActive, "router.example.test")
+	assert("auto", true, true, true, exitActive, "router.example.test")
+	assert("100.64.0.9", false, true, true, exitError, "")
 	st.ExitNodeStatus.Online = false
-	assert("auto", true, true, exitError, "")
+	assert("auto", true, true, true, exitError, "")
+}
+
+func TestTailscaleEnrolledDetection(t *testing.T) {
+	dir := t.TempDir()
+	if tailscaleEnrolled(filepath.Join(dir, "missing")) {
+		t.Fatal("missing directory reported as enrolled")
+	}
+	if tailscaleEnrolled(dir) {
+		t.Fatal("empty directory reported as enrolled")
+	}
+	statePath := filepath.Join(dir, "tailscaled.state")
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"machine key only", `{"_machinekey":"fixture-machine"}`, false},
+		{"null current profile", `{"_current-profile":null}`, false},
+		{"empty current profile", `{"_current-profile":""}`, false},
+		{"saved profile", `{"_current-profile":"cHJvZmlsZS1hYmNk","profile-abcd":"e30="}`, true},
+		{"corrupted json fails closed", `{broken`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(statePath, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := tailscaleEnrolled(dir); got != tc.want {
+				t.Fatalf("tailscaleEnrolled(%s) = %t, want %t", tc.name, got, tc.want)
+			}
+		})
+	}
+	linkDir := t.TempDir()
+	if err := os.Symlink(statePath, filepath.Join(linkDir, "tailscaled.state")); err != nil {
+		t.Fatal(err)
+	}
+	if !tailscaleEnrolled(linkDir) {
+		t.Fatal("symlinked state file must fail closed")
+	}
 }
 
 type observedExitConn struct{ closed chan struct{} }
