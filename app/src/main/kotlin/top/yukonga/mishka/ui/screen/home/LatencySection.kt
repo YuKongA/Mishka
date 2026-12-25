@@ -47,6 +47,7 @@ fun LazyListScope.latencySection(
     state: HomeUiState = HomeUiState(),
     onTestLatency: () -> Unit = {},
 ) {
+    if (state.standaloneTailscale || state.tailscaleOnly) return
     item(key = "latency_title") {
         LatencyHeader(state, onTestLatency)
     }
@@ -60,6 +61,7 @@ internal fun LatencySectionContent(
     state: HomeUiState = HomeUiState(),
     onTestLatency: () -> Unit = {},
 ) {
+    if (state.standaloneTailscale || state.tailscaleOnly) return
     LatencyHeader(state, onTestLatency)
     LatencyCard(state)
 }

@@ -1,0 +1,302 @@
+--- a/dns/doh.go
++++ b/dns/doh.go
+@@ -9,7 +9,6 @@
+ 	"net"
+ 	"net/url"
+ 	"runtime"
+-	"strconv"
+ 	"sync"
+ 	"time"
+ 
+@@ -17,6 +16,7 @@
+ 	"github.com/metacubex/mihomo/component/resolver"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/log"
++	"github.com/metacubex/mihomo/tunnel"
+ 
+ 	"github.com/metacubex/http"
+ 	"github.com/metacubex/quic-go"
+@@ -515,7 +515,7 @@
+ 		return nil, errors.New("HTTP3 support is not enabled")
+ 	}
+ 
+-	addr, err := doh.probeH3(ctx, tlsConfig)
++	route, err := doh.probeH3(ctx, tlsConfig)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -530,7 +530,7 @@
+ 			tlsCfg *tls.Config,
+ 			cfg *quic.Config,
+ 		) (c *quic.Conn, err error) {
+-			return doh.dialQuic(ctx, addr, tlsCfg, cfg)
++			return doh.dialQuic(ctx, route, tlsCfg, cfg)
+ 		},
+ 		DisableCompression: true,
+ 		TLSClientConfig:    tlsConfig,
+@@ -540,23 +540,11 @@
+ 	return &http3Transport{baseTransport: rt}, nil
+ }
+ 
+-func (doh *dnsOverHTTPS) dialQuic(ctx context.Context, addr string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+-	ip, port, err := net.SplitHostPort(addr)
++func (doh *dnsOverHTTPS) dialQuic(ctx context.Context, route *tunnel.DNSPacketRoute, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
++	packetConn, udpAddr, err := route.ListenPacket(ctx)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	portInt, err := strconv.Atoi(port)
+-	if err != nil {
+-		return nil, err
+-	}
+-	udpAddr := net.UDPAddr{
+-		IP:   net.ParseIP(ip),
+-		Port: portInt,
+-	}
+-	packetConn, err := doh.dialer.ListenPacket(ctx, "udp", addr)
+-	if err != nil {
+-		return nil, err
+-	}
+ 	transport := quic.Transport{Conn: packetConn}
+ 	transport.SetCreatedConn(true) // auto close conn
+ 	transport.SetSingleUse(true)   // auto close transport
+@@ -567,7 +555,7 @@
+ 		// It's ok if net.SplitHostPort returns an error - it could be a hostname/IP address without a port.
+ 		tlsCfg.ServerName = doh.url.Host
+ 	}
+-	quicConn, err := transport.DialEarly(ctx, &udpAddr, tlsCfg, cfg)
++	quicConn, err := transport.DialEarly(ctx, udpAddr, tlsCfg, cfg)
+ 	if err != nil {
+ 		_ = packetConn.Close()
+ 		return nil, err
+@@ -576,26 +564,19 @@
+ }
+ 
+ // probeH3 runs a test to check whether QUIC is faster than TLS for this
+-// upstream.  If the test is successful it will return the address that we
+-// should use to establish the QUIC connections.
++// upstream. If successful, it returns the route to use for QUIC connections.
+ func (doh *dnsOverHTTPS) probeH3(
+ 	ctx context.Context,
+ 	tlsConfig *tls.Config,
+-) (addr string, err error) {
+-	// We're using bootstrapped address instead of what's passed to the function
+-	// it does not create an actual connection, but it helps us determine
+-	// what IP is actually reachable (when there are v4/v6 addresses).
+-	rawConn, err := doh.dialer.DialContext(ctx, "udp", doh.url.Host)
++) (*tunnel.DNSPacketRoute, error) {
++	route, err := doh.dialer.BootstrapPacket(ctx, doh.url.Host)
+ 	if err != nil {
+-		return "", fmt.Errorf("failed to dial: %w", err)
++		return nil, fmt.Errorf("failed to dial: %w", err)
+ 	}
+-	addr = rawConn.RemoteAddr().String()
+-	// It's never actually used.
+-	_ = rawConn.Close()
+ 
+ 	// Avoid spending time on probing if this upstream only supports HTTP/3.
+ 	if doh.supportsH3() && !doh.supportsHTTP() {
+-		return addr, nil
++		return route, nil
+ 	}
+ 
+ 	// Use a new *tls.Config with empty session cache for probe connections.
+@@ -614,34 +595,34 @@
+ 	// Run probeQUIC and probeTLS in parallel and see which one is faster.
+ 	chQuic := make(chan error, 1)
+ 	chTLS := make(chan error, 1)
+-	go doh.probeQUIC(ctx, addr, probeTLSCfg, chQuic)
++	go doh.probeQUIC(ctx, route, probeTLSCfg, chQuic)
+ 	go doh.probeTLS(ctx, probeTLSCfg, chTLS)
+ 
+ 	select {
+ 	case quicErr := <-chQuic:
+ 		if quicErr != nil {
+ 			// QUIC failed, return error since HTTP3 was not preferred.
+-			return "", quicErr
++			return nil, quicErr
+ 		}
+ 
+ 		// Return immediately, QUIC was faster.
+-		return addr, quicErr
++		return route, nil
+ 	case tlsErr := <-chTLS:
+ 		if tlsErr != nil {
+ 			// Return immediately, TLS failed.
+ 			log.Debugln("probing TLS: %v", tlsErr)
+-			return addr, nil
++			return route, nil
+ 		}
+ 
+-		return "", errors.New("TLS was faster than QUIC, prefer it")
++		return nil, errors.New("TLS was faster than QUIC, prefer it")
+ 	}
+ }
+ 
+ // probeQUIC attempts to establish a QUIC connection to the specified address.
+ // We run probeQUIC and probeTLS in parallel and see which one is faster.
+-func (doh *dnsOverHTTPS) probeQUIC(ctx context.Context, addr string, tlsConfig *tls.Config, ch chan error) {
++func (doh *dnsOverHTTPS) probeQUIC(ctx context.Context, route *tunnel.DNSPacketRoute, tlsConfig *tls.Config, ch chan error) {
+ 	startTime := time.Now()
+-	conn, err := doh.dialQuic(ctx, addr, tlsConfig, doh.getQUICConfig())
++	conn, err := doh.dialQuic(ctx, route, tlsConfig, doh.getQUICConfig())
+ 	if err != nil {
+ 		ch <- fmt.Errorf("opening QUIC connection to %s: %w", doh.Address(), err)
+ 		return
+--- a/dns/doq.go
++++ b/dns/doq.go
+@@ -8,7 +8,6 @@
+ 	"io"
+ 	"net"
+ 	"runtime"
+-	"strconv"
+ 	"sync"
+ 	"time"
+ 
+@@ -317,26 +316,15 @@
+ 	// we're using bootstrapped address instead of what's passed to the function
+ 	// it does not create an actual connection, but it helps us determine
+ 	// what IP is actually reachable (when there're v4/v6 addresses).
+-	rawConn, err := doq.dialer.DialContext(ctx, "udp", doq.addr)
++	route, err := doq.dialer.BootstrapPacket(ctx, doq.addr)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to open a QUIC connection: %w", err)
+ 	}
+-	addr := rawConn.RemoteAddr().String()
+-	// It's never actually used
+-	_ = rawConn.Close()
+-
+-	ip, port, err := net.SplitHostPort(addr)
++	packetConn, udpAddr, err := route.ListenPacket(ctx)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
+-	p, err := strconv.Atoi(port)
+-	udpAddr := net.UDPAddr{IP: net.ParseIP(ip), Port: p}
+-	packetConn, err := doq.dialer.ListenPacket(ctx, "udp", addr)
+-	if err != nil {
+-		return nil, err
+-	}
+-
+ 	host, _, err := net.SplitHostPort(doq.addr)
+ 	if err != nil {
+ 		_ = packetConn.Close()
+@@ -362,7 +350,7 @@
+ 	transport := quic.Transport{Conn: packetConn}
+ 	transport.SetCreatedConn(true) // auto close conn
+ 	transport.SetSingleUse(true)   // auto close transport
+-	quicConn, err = transport.Dial(ctx, &udpAddr, tlsConfig, doq.getQUICConfig())
++	quicConn, err = transport.Dial(ctx, udpAddr, tlsConfig, doq.getQUICConfig())
+ 	if err != nil {
+ 		_ = packetConn.Close()
+ 		return nil, fmt.Errorf("opening quic connection to %s: %w", doq.addr, err)
+--- /dev/null
++++ b/dns/mishka_quic_route_test.go
+@@ -0,0 +1,106 @@
++package dns
++
++import (
++	"context"
++	"errors"
++	"net/netip"
++	"net/url"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/component/resolver"
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/tunnel"
++	"github.com/metacubex/tls"
++)
++
++func TestQUICDNSUsesManagedBootstrapRouteForPacketSocket(t *testing.T) {
++	const host = "resolver.example.ts.net"
++	const address = host + ":853"
++	peer := netip.MustParseAddrPort("192.0.2.53:853")
++	for _, protocol := range []string{"DoQ", "HTTP3"} {
++		t.Run(protocol, func(t *testing.T) {
++			retired := errors.New("managed route retired")
++			managed := &quicBootstrapProxy{openingError: retired}
++			bootstrap := &quicBootstrapResolver{ip: peer.Addr()}
++			// Only the hostname matches. Selecting again with the literal IP
++			// would lose the managed proxy before opening the QUIC socket.
++			tunnel.SetVPNDestination(func(m *C.Metadata) C.Proxy {
++				if m.Host == host {
++					return managed
++				}
++				return nil
++			})
++			t.Cleanup(func() { tunnel.SetVPNDestination(nil) })
++			dialer := newDNSDialer(bootstrap, nil, tunnel.DnsRespectRules)
++			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
++			defer cancel()
++			dial := func() error {
++				if protocol == "DoQ" {
++					doq := &dnsOverQUIC{addr: address, dialer: dialer}
++					_, err := doq.openConnection(ctx)
++					return err
++				}
++				doh := &dnsOverHTTPS{url: &url.URL{Host: address}, dialer: dialer, httpVersions: []C.HTTPVersion{C.HTTPVersion3}}
++				tlsConfig := &tls.Config{}
++				rt, err := doh.createTransportH3(ctx, tlsConfig)
++				if err != nil {
++					return err
++				}
++				transport := rt.(*http3Transport)
++				defer transport.Close()
++				_, err = transport.baseTransport.Dial(ctx, address, tlsConfig, nil)
++				return err
++			}
++			if err := dial(); !errors.Is(err, retired) {
++				t.Fatalf("QUIC socket did not use the retiring managed proxy: %v", err)
++			}
++			if bootstrap.lookups != 1 || len(managed.dials) != 2 {
++				t.Fatalf("bootstrap lookups = %d, packet socket dials = %d", bootstrap.lookups, len(managed.dials))
++			}
++			for _, m := range managed.dials {
++				if m.Host != "" || m.AddrPort() != peer {
++					t.Fatalf("socket dial = %q / %s, want pinned %s", m.Host, m.AddrPort(), peer)
++				}
++			}
++		})
++	}
++}
++
++type quicBootstrapResolver struct {
++	resolver.Resolver
++	ip      netip.Addr
++	lookups int
++}
++
++func (*quicBootstrapResolver) Invalid() bool { return true }
++func (r *quicBootstrapResolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
++	return r.LookupIPv4(ctx, host)
++}
++func (r *quicBootstrapResolver) LookupIPv4(context.Context, string) ([]netip.Addr, error) {
++	r.lookups++
++	return []netip.Addr{r.ip}, nil
++}
++
++type quicBootstrapProxy struct {
++	C.Proxy
++	openingError error
++	dials        []C.Metadata
++}
++
++func (*quicBootstrapProxy) Name() string     { return "test-managed" }
++func (*quicBootstrapProxy) SupportUDP() bool { return true }
++func (p *quicBootstrapProxy) ListenPacketContext(_ context.Context, m *C.Metadata) (C.PacketConn, error) {
++	p.dials = append(p.dials, *m)
++	if len(p.dials) != 1 {
++		return nil, p.openingError
++	}
++	return &quicBootstrapConn{}, nil
++}
++
++type quicBootstrapConn struct{ C.PacketConn }
++
++func (*quicBootstrapConn) Close() error              { return nil }
++func (*quicBootstrapConn) Chains() C.Chain           { return C.Chain{"test-managed"} }
++func (*quicBootstrapConn) ProviderChains() C.Chain   { return nil }
++func (*quicBootstrapConn) RemoteDestination() string { return "" }

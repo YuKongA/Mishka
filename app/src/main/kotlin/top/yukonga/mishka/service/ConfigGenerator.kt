@@ -19,8 +19,26 @@ object ConfigGenerator {
         val allowProfileLan: Boolean,
         val tun: TunConfig,
         val networkHandle: Long,
+        val networkInterface: String,
+        val networkGateway: String,
         val systemDns: List<String>,
         val selections: Map<String, String>,
+        val tailscale: TailscaleSessionConfig? = null,
+        val standalone: Boolean = false,
+    )
+
+    @Serializable
+    internal data class TailscaleSessionConfig(
+        val hostname: String,
+        val authKey: String,
+        val controlUrl: String,
+        val stateDir: String,
+        val acceptRoutes: Boolean,
+        val exitNode: String,
+        val exitNodeAllowLanAccess: Boolean,
+        val udp: Boolean,
+        val routes: List<String>,
+        val magicDnsSuffix: String,
     )
 
     @Serializable

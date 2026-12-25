@@ -38,13 +38,11 @@ internal class SubscriptionAppFunctionHandler(
             return@withContext ProxyActionResult("unchanged", "Subscription '${target.name}' is already active.", null)
         }
         subscriptionRepository.setActive(target.id)
-        val wasActive = serviceController.status.value.state in ACTIVE_STATES
-        if (wasActive) {
-            serviceController.restartWhenReady(target.id)
-        }
+        val intentionallyStandalone = serviceController.status.value.standaloneTailscale && serviceController.prefersStandaloneTailscale()
+        val restartScheduled = !intentionallyStandalone && serviceController.restartWhenReady()
         ProxyActionResult(
-            state = if (wasActive) "restarting" else "switched",
-            message = if (wasActive) {
+            state = if (restartScheduled) "restarting" else "switched",
+            message = if (restartScheduled) {
                 "Switched active subscription to '${target.name}' and scheduled proxy restart."
             } else {
                 "Switched active subscription to '${target.name}'."
@@ -92,16 +90,12 @@ internal class SubscriptionAppFunctionHandler(
             }
         }
 
-        val activeId = storage.getString(StorageKeys.ACTIVE_PROFILE_UUID, "")
-        val willRestart = activeId in updatedIds &&
-            storage.getString(StorageKeys.RESTART_AFTER_PROFILE_UPDATE, "true") == "true" &&
-            serviceController.status.value.state in ACTIVE_STATES
-        updatedIds.forEach { serviceController.restartAfterProfileUpdate(it) }
+        val restartScheduled = updatedIds.any(serviceController::restartAfterProfileUpdate)
 
         if (updatedIds.isEmpty() && errors.isNotEmpty()) {
             throw AppFunctionAppUnknownException("Subscription update failed: ${errors.joinToString("; ")}")
         }
-        SubscriptionUpdateResult(updatedIds.size, errors.size, updatedNames, errors, willRestart)
+        SubscriptionUpdateResult(updatedIds.size, errors.size, updatedNames, errors, restartScheduled)
     }
 
     suspend fun saveSubscription(
@@ -163,11 +157,10 @@ internal class SubscriptionAppFunctionHandler(
     suspend fun deleteSubscription(subscriptionIdOrName: String): ProxyActionResult = withContext(Dispatchers.IO) {
         val target = resolveSubscription(subscriptionIdOrName)
         subscriptionRepository.delete(target.id)
-        val state = if (target.isActive && serviceController.status.value.state in ACTIVE_STATES) {
-            val nextActive = storage.getString(StorageKeys.ACTIVE_PROFILE_UUID, "")
-            if (nextActive.isNotBlank()) {
-                serviceController.restartWhenReady(nextActive)
-                "deleted_and_restarting"
+        val session = serviceController.status.value
+        val state = if (target.isActive && !session.standaloneTailscale && session.state in ACTIVE_STATES) {
+            if (serviceController.hasStartableSession()) {
+                if (serviceController.restartWhenReady()) "deleted_and_restarting" else "deleted"
             } else {
                 serviceController.stop()
                 "deleted_and_stopped"

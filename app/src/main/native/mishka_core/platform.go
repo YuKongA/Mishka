@@ -8,6 +8,7 @@ typedef struct {
     int (*protect)(uintptr_t, int);
     int (*lookup)(uintptr_t, int, const char *, const char *, char *, int);
     void (*startup)(uintptr_t, int, const char *, int, int, int);
+    void (*tailscale)(uintptr_t, int, const char *, int);
 } mishka_platform_table;
 static inline int call_protect(uintptr_t table, int fd) {
     mishka_platform_table *p = (mishka_platform_table *)table;
@@ -20,6 +21,10 @@ static inline int call_lookup(uintptr_t table, int protocol, const char *src, co
 static inline void call_startup(uintptr_t table, int stage, const char *detail, int size, int current, int total) {
     mishka_platform_table *p = (mishka_platform_table *)table;
     p->startup(p->instance, stage, detail, size, current, total);
+}
+static inline void call_tailscale(uintptr_t table, int phase, const char *detail, int size) {
+    mishka_platform_table *p = (mishka_platform_table *)table;
+    p->tailscale(p->instance, phase, detail, size);
 }
 */
 import "C"
@@ -64,6 +69,24 @@ func reportStartup(stage int, detail string, current, total int) {
 	// JNI copies the display text before returning; no C allocation or retained Go pointer.
 	detail = detail[:min(len(detail), 512)]
 	C.call_startup(C.uintptr_t(platform.table), C.int(stage), (*C.char)(unsafe.Pointer(unsafe.StringData(detail))), C.int(len(detail)), C.int(current), C.int(total))
+}
+
+const (
+	tailscaleConnecting = iota + 1
+	tailscaleNeedsLogin
+	tailscaleConnected
+	tailscaleError
+	tailscaleDeviceSnapshot
+	tailscaleExitStatus
+)
+
+func reportTailscale(phase int, detail string) {
+	platform.RLock()
+	defer platform.RUnlock()
+	if platform.table == 0 || platform.ctx.Err() != nil {
+		return
+	}
+	C.call_tailscale(C.uintptr_t(platform.table), C.int(phase), (*C.char)(unsafe.Pointer(unsafe.StringData(detail))), C.int(len(detail)))
 }
 
 func ownerEndpoint(addr net.Addr) (string, error) {

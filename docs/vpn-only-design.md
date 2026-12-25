@@ -17,6 +17,16 @@ Mishka 以 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroi
 - 代理组手动测速使用组内 provider 的健康检查，可等待正在运行的自动检查，并沿用各 provider 的测速配置。代理页读内核的测速历史，测速期间保留组的固定选择。
 - 代理集载入后，内核恢复当前订阅保存的代理组选择，再允许规则转发。主页首轮按站点等待规则命中的自动择优组出现可用节点，经 mixed-port 或 HTTP 代理端口按规则测速。两种入口均关闭时使用 GLOBAL 组拨测，并标明未经规则。
 
+## Tailscale
+
+- 在「Tailscale」标签页连接和登录，点击右上角设置可填写授权密钥或调整路由。主页显示 VPN 是否运行，Tailscale 页显示 tailnet 连接状态和当前可见的设备。点击设备即可复制地址或测试连通性；在线状态不代表设备一定能从本机访问。
+- 「设置 → 通用」的 Tailscale 总开关默认关闭；关闭时不显示 Tailscale 底栏页，内核配置不载入 Tailscale，正在使用 Tailscale 的会话会立即停用（独立会话停止 VPN，共存会话重建为仅订阅）。总开关与 Tailscale 页内的连接开关相互独立，断开连接不会隐藏页面。
+- 在 Tailscale 页断开会保留登录身份和配置；仅 Tailscale 会话会停止 VPN，共存时 VPN 会重建为仅订阅代理。Android 17 可在 Tailscale 设置页授予本地网络权限，以直连局域网设备或自建控制服务器。应用备份包含普通设置，身份文件和授权密钥保留在原设备。
+- 本机有已保存的身份时，Tailscale 设置页提供「退出登录」，断开后仍可使用。退出会清除本机身份和已保存的身份验证密钥，保留订阅和其余设置。下次连接可用另一个账号登录；旧设备记录可在原 tailnet 的管理后台移除。
+- 没有订阅或开启「仅使用 Tailscale」时，默认只有 tailnet 地址和启用的家庭子网走 VPN，普通流量使用系统网络。指定出口节点后，首次登录期间浏览器可直连；登录完成后，公网流量和普通 DNS 走已生效的出口。出口不可用时不回退直连。
+- 与订阅一起使用时，tailnet 地址、已配置的家庭子网和 MagicDNS 域名优先走 Tailscale，其余流量继续使用订阅当前的模式。配置的家庭子网会穿过「绕过私有网络」，但仍遵循分应用设置。
+- 通过子网访问 NAS 时，先在 tailnet 中批准路由设备发布的网段，再在 Mishka 填入该 CIDR。访问设备时可用 tailnet IP 或完整的 MagicDNS 域名。自建控制服务器需填写自己的 MagicDNS 后缀。
+
 ## 订阅与 Geo 数据
 
 - VPN 在主进程转发，`ProfileProcessingService` 在私有 `:profiles` 进程下载并校验订阅。两者共用打包的原生库，各自持有 Go 配置和 age 密钥。

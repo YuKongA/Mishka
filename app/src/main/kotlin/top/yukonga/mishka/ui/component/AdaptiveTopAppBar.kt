@@ -77,6 +77,7 @@ private fun Modifier.topBarExtraTopInset(extraTopInset: () -> Dp): Modifier = la
 fun AdaptiveTopAppBar(
     title: String,
     modifier: Modifier = Modifier,
+    subtitle: String = "",
     contentModifier: Modifier = Modifier,
     expandable: Boolean = !rememberIsWideScreen(),
     titleColor: Color = MiuixTheme.colorScheme.onSurface,
@@ -106,6 +107,7 @@ fun AdaptiveTopAppBar(
     val blurEnabled = LocalBlurEnabled.current
     GlassTopAppBar(
         title = title,
+        subtitle = subtitle,
         isContentScrolled = resolvedContentScrolled,
         modifier = modifier,
         contentModifier = contentModifier

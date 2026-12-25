@@ -38,17 +38,21 @@ import (
 )
 
 type vpnRequest struct {
-	WorkDir            string            `json:"workDir"`
-	Override           json.RawMessage   `json:"override"`
-	AgeSecretKey       string            `json:"ageSecretKey"`
-	ExternalController string            `json:"externalController"`
-	FallbackSecret     string            `json:"fallbackSecret"`
-	ProfileEgress      string            `json:"profileEgress"`
-	AllowProfileLAN    bool              `json:"allowProfileLan"`
-	Tun                vpnTunRequest     `json:"tun"`
-	SystemDNS          []string          `json:"systemDns"`
-	NetworkHandle      int64             `json:"networkHandle"`
-	Selections         map[string]string `json:"selections"`
+	WorkDir            string                  `json:"workDir"`
+	Override           json.RawMessage         `json:"override"`
+	AgeSecretKey       string                  `json:"ageSecretKey"`
+	ExternalController string                  `json:"externalController"`
+	FallbackSecret     string                  `json:"fallbackSecret"`
+	ProfileEgress      string                  `json:"profileEgress"`
+	AllowProfileLAN    bool                    `json:"allowProfileLan"`
+	Tun                vpnTunRequest           `json:"tun"`
+	SystemDNS          []string                `json:"systemDns"`
+	NetworkHandle      int64                   `json:"networkHandle"`
+	NetworkInterface   string                  `json:"networkInterface"`
+	NetworkGateway     string                  `json:"networkGateway"`
+	Selections         map[string]string       `json:"selections"`
+	Tailscale          *tailscaleSessionConfig `json:"tailscale"`
+	Standalone         bool                    `json:"standalone"`
 }
 
 type vpnSession struct {
@@ -68,6 +72,8 @@ type vpnSession struct {
 	profileEgressDone <-chan struct{}
 	profileEgress     string
 	geo               sync.WaitGroup
+	tailscale         *tailscaleSession
+	tailscaleProbe    *tailscaleProbe // 由 sessions 锁保护
 }
 
 var sessions struct {
@@ -185,7 +191,15 @@ func (s *vpnSession) stop() {
 			if s.cfg != nil {
 				destroyProviders(s.cfg)
 			}
+			if s.tailscale != nil && s.tailscale.exit != nil {
+				s.tailscale.exit.close()
+			}
 			embedctx.Drain()
+			if s.tailscale != nil {
+				tunnel.SetVPNDestination(nil)
+				_ = s.tailscale.node.Close()
+				s.tailscale.work.Wait()
+			}
 			inner.New(nil)
 			statistic.DefaultManager.ResetStatistic()
 			if s.cfg != nil {
@@ -214,6 +228,7 @@ func (s *vpnSession) stop() {
 				resolver.DefaultHostMapper, resolver.DefaultResolver, resolver.DirectHostResolver, resolver.ProxyServerHostResolver, resolver.DefaultService = nil, nil, nil, nil, nil
 			})
 			systemDNSState.initialized = false
+			systemDNSState.networkUpdates = nil
 			systemDNSState.Unlock()
 			tunnel.UpdateRules(nil, nil, nil)
 			tunnel.UpdateProxies(nil, nil)
@@ -279,7 +294,8 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	setCallbacks(s.ctx, callbacks)
 	embedctx.Set(s.ctx)
 	defer embedctx.StartReporting(reportStartup)()
-	if err := updateNetwork(r.SystemDNS, r.NetworkHandle, &s.networkVersion); err != nil {
+	physical := physicalNetwork{handle: r.NetworkHandle, interfaceName: r.NetworkInterface, gateway: r.NetworkGateway}
+	if err := updateNetwork(r.SystemDNS, physical, &s.networkVersion); err != nil {
 		return "", err
 	}
 	Const.SetHomeDir(r.WorkDir)
@@ -289,11 +305,16 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 		age.SetGlobalSecretKeys(r.AgeSecretKey)
 	}
 	embedctx.ReportStartup(embedctx.ParsingConfig, "", 0, 0)
-	data, err := readProfileConfig(configPath, r.AgeSecretKey)
-	if err != nil {
-		return "", err
+	var data []byte
+	if !r.Standalone {
+		data, err = readProfileConfig(configPath, r.AgeSecretKey)
+		if err != nil {
+			return "", err
+		}
+	} else if r.Tailscale == nil {
+		return "", errors.New("standalone VPN requires Tailscale")
 	}
-	raw, err := compileRaw(data, r.Override, r.WorkDir)
+	raw, err := compileSessionRaw(data, r.Override, r.WorkDir, r.Standalone)
 	if err != nil {
 		return "", fmt.Errorf("compile: %w", err)
 	}
@@ -316,6 +337,21 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	}
 	s.cfg = cfg
 	tunOptions(cfg)
+	if r.Tailscale != nil {
+		s.tailscale, err = newTailscaleSession(s.ctx, r.Tailscale, r.Standalone)
+		if err != nil {
+			return "", err
+		}
+		watchManagedNetwork(s.tailscale.node)
+		if s.tailscale.suffix != "" && len(cfg.General.Tun.Inet6Address) != 0 {
+			s.tailscale.node.SetManagedIPv6Domains(s.tailscale.suffix)
+		}
+		if r.Standalone {
+			cfg.DNS.IPv6 = true
+		}
+		s.tailscale.configureDNS(s.ctx, cfg)
+		tunnel.SetVPNDestination(s.tailscale.selectProxy)
+	}
 	if err = s.ctx.Err(); err != nil {
 		return "", err
 	}
@@ -356,6 +392,12 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 	// Reserve all host-owned ports before any optional profile listener can bind.
 	s.startProfileInbounds(cfg, r.AllowProfileLAN)
 	s.prepareProfileEgress(r.ProfileEgress)
+	if s.tailscale != nil {
+		if exit := s.tailscale.exit; exit != nil {
+			s.tailscale.work.Go(func() { exit.observe(s.ctx) })
+		}
+		s.tailscale.observe(s.ctx)
+	}
 	if updater.GeoAutoUpdate() {
 		s.geo.Add(1)
 		go func() { defer s.geo.Done(); updater.RunGeoUpdater(s.ctx) }()
@@ -365,7 +407,11 @@ func (s *vpnSession) start(r vpnRequest, tunFD, httpFD int, callbacks uintptr) (
 
 func (s *vpnSession) applyConfig(cfg *config.Config, selections map[string]string) error {
 	s.applied = true
-	return executor.ApplyConfigForVPN(cfg, true, selections)
+	var ipv6Domains Const.DomainMatcher
+	if s.tailscale != nil && s.tailscale.suffix != "" && len(cfg.General.Tun.Inet6Address) != 0 {
+		ipv6Domains = s.tailscale.suffix
+	}
+	return executor.ApplyConfigForVPN(cfg, true, selections, ipv6Domains)
 }
 
 func (s *vpnSession) prepareProfileEgress(name string) {

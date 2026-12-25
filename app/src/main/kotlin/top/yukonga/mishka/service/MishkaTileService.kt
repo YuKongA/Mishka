@@ -1,7 +1,6 @@
 package top.yukonga.mishka.service
 
 import android.app.PendingIntent
-import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
@@ -72,9 +71,7 @@ class MishkaTileService : TileService() {
     }
 
     private fun launchVpnPermissionActivity(subscriptionId: String) {
-        val intent = Intent(this, VpnPermissionActivity::class.java).apply {
-            putExtra(VpnPermissionActivity.EXTRA_SUBSCRIPTION_ID, subscriptionId)
-        }
+        val intent = VpnPermissionActivity.createIntent(this, subscriptionId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val pendingIntent = PendingIntent.getActivity(
                 this,

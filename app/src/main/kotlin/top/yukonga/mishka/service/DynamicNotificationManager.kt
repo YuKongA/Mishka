@@ -52,10 +52,10 @@ class DynamicNotificationManager(
         }
     }
 
-    fun startOrFallbackStatic(storage: PlatformStorage) {
+    fun startOrFallbackStatic(storage: PlatformStorage, standaloneTailscale: Boolean) {
         val isDynamicEnabled = storage.getString(StorageKeys.DYNAMIC_NOTIFICATION, "true") == "true"
         if (isDynamicEnabled) {
-            val profileName = storage.getString(StorageKeys.ACTIVE_PROFILE_NAME, "Mishka")
+            val profileName = if (standaloneTailscale) "Tailscale" else storage.getString(StorageKeys.ACTIVE_PROFILE_NAME, "Mishka")
             start(profileName)
         } else {
             stop()

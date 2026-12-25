@@ -112,13 +112,24 @@ Java_top_yukonga_mishka_data_bridge_MishkaCoreBridge_nativeGenAgeHybridKeyPair(
 
 JNIEXPORT jstring JNICALL
 Java_top_yukonga_mishka_data_bridge_MishkaCoreBridge_nativeUpdateSystemDns(
-    JNIEnv *env, jclass clazz, jlong handle, jstring jServers)
+    JNIEnv *env, jclass clazz, jlong handle, jstring jServers, jstring jInterface, jstring jGateway)
 {
-    char *servers = jstring_to_cstr(env, jServers);
+    const char *servers = (*env)->GetStringUTFChars(env, jServers, NULL);
     if (!servers)
         return NULL;
-    char *result = mishkaUpdateSystemDNS(servers, (long long)handle);
-    free(servers);
+    char *result = NULL;
+    const char *iface = (*env)->GetStringUTFChars(env, jInterface, NULL);
+    if (iface)
+    {
+        const char *gateway = (*env)->GetStringUTFChars(env, jGateway, NULL);
+        if (gateway)
+        {
+            result = mishkaUpdateSystemDNS((char *)servers, (long long)handle, (char *)iface, (char *)gateway);
+            (*env)->ReleaseStringUTFChars(env, jGateway, gateway);
+        }
+        (*env)->ReleaseStringUTFChars(env, jInterface, iface);
+    }
+    (*env)->ReleaseStringUTFChars(env, jServers, servers);
     return go_cstr_to_jstring(env, result);
 }
 

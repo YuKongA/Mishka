@@ -1,9 +1,17 @@
 package top.yukonga.mishka.ui.screen.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +47,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +58,7 @@ import top.yukonga.mishka.platform.StartupProgress
 import top.yukonga.mishka.platform.StartupStage
 import top.yukonga.mishka.ui.component.AppSymbols
 import top.yukonga.mishka.ui.component.GlassDialogTextButton
+import top.yukonga.mishka.ui.component.TunStackOptions
 import top.yukonga.mishka.ui.component.blur.LocalPageBackdrop
 import top.yukonga.mishka.ui.component.mirrorInRtl
 import top.yukonga.mishka.ui.theme.ActionKind
@@ -117,18 +128,23 @@ internal fun StatusContent(
         isRunning -> RunState.Running
         else -> RunState.Stopped
     }
-    val statusTint = StatusColors.runState(runState)
-    val statusContainer = StatusColors.runStateContainer(runState)
-    val useMonetStatusColors = LocalAppMonetEnabled.current && runState != RunState.Pending
-    val statusSummaryColor = if (useMonetStatusColors) statusTint else MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val statusIconTint = if (useMonetStatusColors && runState == RunState.Stopped) {
-        MiuixTheme.colorScheme.error
-    } else {
-        statusTint
-    }
+    val standalone = state.standaloneTailscale
+    val statusSnapshot = HomeStatusCardState(
+        standalone = standalone,
+        runState = runState,
+        isRunning = isRunning,
+        isStarting = isStarting,
+        isStopping = isStopping,
+        isRestarting = state.isRestarting,
+        tailscaleEnabled = state.tailscaleEnabled,
+        tailscaleExitNode = state.tailscaleExitNode,
+        tailscaleExitStatusMessage = state.tailscaleExitStatusMessage,
+        version = state.version,
+        uptime = uptime,
+    )
 
-    var showModeDialog by remember { mutableStateOf(false) }
-    var showTunStackDialog by remember { mutableStateOf(false) }
+    var showModeDialog by remember(state.standaloneTailscale) { mutableStateOf(false) }
+    var showTunStackDialog by remember(state.standaloneTailscale) { mutableStateOf(false) }
     val chevronModifier = Modifier
         .size(18.dp)
         .mirrorInRtl(LocalLayoutDirection.current)
@@ -138,7 +154,7 @@ internal fun StatusContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.home_mode),
                     fontSize = 13.sp,
@@ -165,7 +181,7 @@ internal fun StatusContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.home_tun),
                     fontSize = 13.sp,
@@ -196,70 +212,13 @@ internal fun StatusContent(
             .padding(top = 12.dp, bottom = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 顶部左右结构：左状态卡（右下角 Badge）+ 右双配置卡
-        val statusCard = @Composable { modifier: Modifier ->
-            Card(
-                modifier = modifier,
-                colors = CardDefaults.defaultColors(color = statusContainer, contentColor = statusTint),
-            ) {
-                val statusIcon = if (isRunning) CheckCircleOutlineIcon else RemoveCircleOutlineIcon
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .offset(30.dp, 36.dp),
-                        contentAlignment = Alignment.BottomEnd,
-                    ) {
-                        Icon(
-                            modifier = Modifier.size(136.dp),
-                            imageVector = statusIcon,
-                            tint = statusIconTint,
-                            contentDescription = null,
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(all = 16.dp),
-                    ) {
-                        Text(
-                            text = when {
-                                state.isRestarting -> stringResource(R.string.home_restarting)
-                                isStopping -> stringResource(R.string.home_stopping)
-                                isStarting -> stringResource(R.string.home_starting)
-                                isRunning -> stringResource(R.string.home_running)
-                                else -> stringResource(R.string.home_stopped)
-                            },
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        val versionText = state.version.ifBlank { BuildConfig.MIHOMO_VERSION }
-                        Text(
-                            text = versionText,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = statusSummaryColor,
-                        )
-                        if (uptime.isNotBlank()) {
-                            Text(
-                                text = uptime,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = statusSummaryColor,
-                            )
-                        }
-                    }
-                }
-            }
-        }
         val modeCard = @Composable { modifier: Modifier ->
             Card(
                 modifier = modifier,
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                onClick = { showModeDialog = true },
-                showIndication = true,
-                pressFeedbackType = PressFeedbackType.Sink,
+                onClick = if (standalone) null else { { showModeDialog = true } },
+                showIndication = !standalone,
+                pressFeedbackType = if (standalone) PressFeedbackType.None else PressFeedbackType.Sink,
             ) {
                 modeAnchorContent(Modifier)
             }
@@ -268,132 +227,154 @@ internal fun StatusContent(
             Card(
                 modifier = modifier,
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                onClick = { if (isRunning) showTunStackDialog = true },
-                showIndication = isRunning,
-                pressFeedbackType = if (isRunning) PressFeedbackType.Sink else PressFeedbackType.None,
+                onClick = if (standalone) null else { { if (isRunning) showTunStackDialog = true } },
+                showIndication = !standalone && isRunning,
+                pressFeedbackType = if (!standalone && isRunning) PressFeedbackType.Sink else PressFeedbackType.None,
             ) {
                 tunStackAnchorContent(Modifier)
             }
         }
-        val actionButtons = @Composable {
-            if (isRunning || state.isRestarting) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val stopLabel = if (state.isRestarting) {
-                        when {
-                            startupProgress != null -> startupProgressLabel(startupProgress)
-                            isStopping -> stringResource(R.string.home_stopping_btn)
-                            else -> stringResource(R.string.home_restarting)
-                        }
-                    } else {
-                        stringResource(R.string.home_stop)
-                    }
-                    Button(
-                        onClick = onStop,
-                        modifier = Modifier.weight(1f),
-                        enabled = !state.isRestarting,
-                        colors = StatusColors.actionButton(ActionKind.Stop).asButtonColors(),
-                    ) {
-                        Text(
-                            text = stopLabel,
-                            style = MiuixTheme.textStyles.button,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    val restartColors = StatusColors.actionButton(ActionKind.Restart)
-                    val rotation = remember { Animatable(0f) }
-                    LaunchedEffect(state.isRestarting) {
-                        if (state.isRestarting) {
-                            while (true) {
-                                rotation.animateTo(
-                                    targetValue = rotation.value + 360f,
-                                    animationSpec = tween(durationMillis = 800, easing = LinearEasing),
-                                )
-                            }
-                        } else if (rotation.value % 360f != 0f) {
-                            val target = ceil(rotation.value / 360f) * 360f
-                            rotation.animateTo(
-                                targetValue = target,
-                                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                            )
-                            rotation.snapTo(0f)
-                        }
-                    }
-                    IconButton(
-                        onClick = { if (!state.isRestarting) onRestart() },
-                        modifier = Modifier.size(48.dp),
-                        backgroundColor = restartColors.container,
-                    ) {
-                        Icon(
-                            imageVector = AppSymbols.Refresh,
-                            contentDescription = stringResource(R.string.home_restart),
-                            modifier = Modifier.graphicsLayer { rotationZ = rotation.value },
-                            tint = restartColors.content,
-                        )
-                    }
-                }
-            } else if (isStopping) {
-                TextButton(
-                    text = stringResource(R.string.home_stopping_btn),
-                    onClick = {},
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = false,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            } else {
-                val startLabel = when {
+        val action = when {
+            state.isRestarting -> HomeActionContent(
+                mode = HomeActionMode.Running,
+                label = when {
+                    startupProgress != null -> startupProgressLabel(startupProgress)
+                    isStopping -> stringResource(R.string.home_stopping_btn)
+                    else -> stringResource(R.string.home_restarting)
+                },
+            )
+            isStopping -> HomeActionContent(HomeActionMode.Stopping, stringResource(R.string.home_stopping_btn))
+            isRunning -> HomeActionContent(HomeActionMode.Running, stringResource(R.string.home_stop))
+            else -> HomeActionContent(
+                mode = HomeActionMode.Start,
+                label = when {
                     isStarting && startupProgress != null -> startupProgressLabel(startupProgress)
                     isStarting -> stringResource(R.string.home_starting_btn)
                     else -> stringResource(R.string.home_start)
-                }
-                Button(
-                    onClick = onStart,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isStarting,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) {
-                    Text(
-                        text = startLabel,
-                        style = MiuixTheme.textStyles.button,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                },
+            )
+        }
+        val canStart by rememberUpdatedState(runState == RunState.Stopped)
+        val canStopOrRestart by rememberUpdatedState(runState == RunState.Running)
+        val actionButtons = @Composable {
+            AnimatedContent(
+                targetState = action,
+                contentKey = { it.mode },
+                transitionSpec = { (fadeIn(tween(220)) togetherWith fadeOut(tween(220))) using null },
+                label = "homeActionButtons",
+            ) { content ->
+                val isCurrent = content.mode == action.mode
+                Box(modifier = if (isCurrent) Modifier else Modifier.clearAndSetSemantics {}) {
+                    when (content.mode) {
+                        HomeActionMode.Running -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Button(
+                                    onClick = { if (canStopOrRestart) onStop() },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = isCurrent && canStopOrRestart,
+                                    colors = StatusColors.actionButton(ActionKind.Stop).asButtonColors(),
+                                ) {
+                                    Text(
+                                        text = content.label,
+                                        style = MiuixTheme.textStyles.button,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                val restartColors = StatusColors.actionButton(ActionKind.Restart)
+                                val rotation = remember { Animatable(0f) }
+                                LaunchedEffect(state.isRestarting) {
+                                    if (state.isRestarting) {
+                                        while (true) {
+                                            rotation.animateTo(
+                                                targetValue = rotation.value + 360f,
+                                                animationSpec = tween(durationMillis = 800, easing = LinearEasing),
+                                            )
+                                        }
+                                    } else if (rotation.value % 360f != 0f) {
+                                        val target = ceil(rotation.value / 360f) * 360f
+                                        rotation.animateTo(
+                                            targetValue = target,
+                                            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                                        )
+                                        rotation.snapTo(0f)
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { if (canStopOrRestart) onRestart() },
+                                    modifier = Modifier.size(48.dp),
+                                    enabled = isCurrent && canStopOrRestart,
+                                    backgroundColor = restartColors.container,
+                                ) {
+                                    Icon(
+                                        imageVector = AppSymbols.Refresh,
+                                        contentDescription = stringResource(R.string.home_restart),
+                                        modifier = Modifier.graphicsLayer { rotationZ = rotation.value },
+                                        tint = restartColors.content,
+                                    )
+                                }
+                            }
+                        }
+
+                        HomeActionMode.Stopping -> TextButton(
+                            text = content.label,
+                            onClick = {},
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = false,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                        )
+
+                        HomeActionMode.Start -> {
+                            Button(
+                                onClick = { if (canStart) onStart() },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = isCurrent && canStart,
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                            ) {
+                                Text(
+                                    text = content.label,
+                                    style = MiuixTheme.textStyles.button,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            statusCard(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            ) {
-                modeCard(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                )
-                Spacer(Modifier.height(12.dp))
-                tunStackCard(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                )
+        AnimatedContent(
+            targetState = statusSnapshot,
+            contentKey = { it.standalone },
+            modifier = Modifier.fillMaxWidth(),
+            transitionSpec = {
+                (fadeIn(tween(260)) togetherWith fadeOut(tween(260))) using
+                    SizeTransform(clip = false) { _, _ -> tween(260) }
+            },
+            label = "standaloneLayout",
+        ) { target ->
+            val modifier = Modifier.fillMaxWidth()
+                .then(if (target.standalone == standalone) Modifier else Modifier.clearAndSetSemantics {})
+            if (target.standalone) {
+                HomeStatusCard(snapshot = target, fullWidth = true, modifier = modifier)
+            } else {
+                Row(
+                    modifier = modifier.height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HomeStatusCard(snapshot = target, fullWidth = false, modifier = Modifier.weight(1f).fillMaxHeight())
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        modeCard(Modifier.fillMaxWidth().weight(1f))
+                        Spacer(Modifier.height(12.dp))
+                        tunStackCard(Modifier.fillMaxWidth().weight(1f))
+                    }
+                }
             }
         }
 
@@ -412,12 +393,136 @@ internal fun StatusContent(
     OptionSelectDialog(
         show = showTunStackDialog,
         title = stringResource(R.string.home_switch_tun_stack),
-        options = TUN_STACK_OPTIONS,
+        options = TunStackOptions,
         current = state.tunStack,
         onSelect = onSwitchTunStack,
         onDismiss = { showTunStackDialog = false },
     )
 }
+
+@Immutable
+private data class HomeStatusCardState(
+    val standalone: Boolean,
+    val runState: RunState,
+    val isRunning: Boolean,
+    val isStarting: Boolean,
+    val isStopping: Boolean,
+    val isRestarting: Boolean,
+    val tailscaleEnabled: Boolean,
+    val tailscaleExitNode: String?,
+    val tailscaleExitStatusMessage: Int?,
+    val version: String,
+    val uptime: String,
+)
+
+@Composable
+private fun HomeStatusCard(
+    snapshot: HomeStatusCardState,
+    fullWidth: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colorTransition = updateTransition(targetState = snapshot.runState, label = "statusColors")
+    val colorSpec: @Composable androidx.compose.animation.core.Transition.Segment<RunState>.() -> androidx.compose.animation.core.FiniteAnimationSpec<Color> = {
+        tween(240)
+    }
+    val useMonet = LocalAppMonetEnabled.current
+    val animatedStatusContainer by colorTransition.animateColor(transitionSpec = colorSpec, label = "statusContainer") {
+        StatusColors.runStateContainer(it)
+    }
+    val animatedStatusTint by colorTransition.animateColor(transitionSpec = colorSpec, label = "statusTint") {
+        StatusColors.runState(it)
+    }
+    val animatedSummaryColor by colorTransition.animateColor(transitionSpec = colorSpec, label = "statusSummaryColor") {
+        if (useMonet && it != RunState.Pending) StatusColors.runState(it) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+    val animatedIconTint by colorTransition.animateColor(transitionSpec = colorSpec, label = "statusIconTint") {
+        if (useMonet && it == RunState.Stopped) MiuixTheme.colorScheme.error else StatusColors.runState(it)
+    }
+
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.defaultColors(color = animatedStatusContainer, contentColor = animatedStatusTint),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .offset(if (fullWidth) 27.dp else 30.dp, if (fullWidth) 31.dp else 36.dp),
+                contentAlignment = Alignment.BottomEnd,
+            ) {
+                Crossfade(
+                    targetState = snapshot.isRunning,
+                    animationSpec = tween(220),
+                    label = "statusIcon",
+                ) { running ->
+                    Icon(
+                        modifier = Modifier.size(if (fullWidth) 110.dp else 136.dp),
+                        imageVector = if (running) CheckCircleOutlineIcon else RemoveCircleOutlineIcon,
+                        tint = animatedIconTint,
+                        contentDescription = null,
+                    )
+                }
+            }
+            val topPadding = if (fullWidth) 14.dp else 16.dp
+            Column(
+                modifier = Modifier.fillMaxSize().padding(
+                    start = 16.dp,
+                    top = topPadding,
+                    end = 16.dp,
+                    bottom = if (snapshot.uptime.isNotBlank()) 10.dp else topPadding,
+                ),
+            ) {
+                val title = when {
+                    snapshot.isRestarting -> stringResource(R.string.home_restarting)
+                    snapshot.isStopping -> stringResource(R.string.home_stopping)
+                    snapshot.isStarting -> stringResource(R.string.home_starting)
+                    snapshot.isRunning && fullWidth -> stringResource(R.string.home_tailscale_running)
+                    snapshot.isRunning -> stringResource(R.string.home_running)
+                    else -> stringResource(R.string.home_stopped)
+                }
+                Crossfade(targetState = title, animationSpec = tween(220), label = "statusTitle") { text ->
+                    Text(
+                        text = text,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                val summary = when {
+                    fullWidth && snapshot.tailscaleExitNode != null ->
+                        stringResource(R.string.home_tailscale_exit_node, snapshot.tailscaleExitNode)
+                    fullWidth && snapshot.tailscaleExitStatusMessage != null ->
+                        stringResource(snapshot.tailscaleExitStatusMessage)
+                    fullWidth -> stringResource(R.string.home_tailscale_split)
+                    snapshot.tailscaleEnabled -> stringResource(R.string.home_subscription_with_tailscale)
+                    else -> snapshot.version.ifBlank { BuildConfig.MIHOMO_VERSION }
+                }
+                Crossfade(targetState = summary, animationSpec = tween(220), label = "statusSummary") { text ->
+                    Text(
+                        text = text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = animatedSummaryColor,
+                    )
+                }
+                if (snapshot.uptime.isNotBlank()) {
+                    if (!fullWidth) Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = snapshot.uptime,
+                        fontSize = if (fullWidth) 16.sp else 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = animatedSummaryColor,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private enum class HomeActionMode { Start, Stopping, Running }
+
+private data class HomeActionContent(val mode: HomeActionMode, val label: String)
 
 private fun ActionPalette.asButtonColors(): ButtonColors = ButtonColors(
     color = container,
@@ -429,13 +534,11 @@ private fun ActionPalette.asButtonColors(): ButtonColors = ButtonColors(
 // value（mihomo 侧小写标识）to label（展示名），同时供卡片取值与选择弹窗列举
 private val MODE_OPTIONS = listOf("rule" to "Rule", "global" to "Global", "direct" to "Direct")
 
-private val TUN_STACK_OPTIONS = listOf("mixed" to "Mixed", "gvisor" to "gVisor", "system" to "System", "mips" to "MIPS")
-
 private fun modeLabel(mode: String): String =
     MODE_OPTIONS.firstOrNull { it.first == mode.lowercase() }?.second ?: mode.ifEmpty { "--" }
 
 private fun tunStackLabel(stack: String): String =
-    TUN_STACK_OPTIONS.firstOrNull { it.first == stack.lowercase() }?.second ?: stack.ifEmpty { "--" }
+    TunStackOptions.firstOrNull { it.first == stack.lowercase() }?.second ?: stack.ifEmpty { "--" }
 
 @Composable
 private fun startupProgressLabel(progress: StartupProgress): String = when (progress.stage) {

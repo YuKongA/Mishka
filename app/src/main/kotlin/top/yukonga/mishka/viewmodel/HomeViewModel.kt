@@ -1,5 +1,6 @@
 package top.yukonga.mishka.viewmodel
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.mishka.R
 import top.yukonga.mishka.data.api.MihomoConnectionManager
 import top.yukonga.mishka.data.api.RuleLatencyTester
 import top.yukonga.mishka.data.repository.OverrideJsonStore
@@ -39,6 +41,8 @@ import top.yukonga.mishka.platform.PlatformSystemInfo
 import top.yukonga.mishka.platform.ProxyServiceController
 import top.yukonga.mishka.platform.ProxyState
 import top.yukonga.mishka.platform.StartupProgress
+import top.yukonga.mishka.platform.TailscaleExitPhase
+import top.yukonga.mishka.platform.TailscaleRuntime
 import top.yukonga.mishka.platform.showToast
 import top.yukonga.mishka.util.FormatUtils
 import kotlin.time.Clock
@@ -52,6 +56,12 @@ data class HomeUiState(
     val isStarting: Boolean = false,
     val isStopping: Boolean = false,
     val isRestarting: Boolean = false,
+    val standaloneTailscale: Boolean = false,
+    // 设置偏好可先于会话切换；实际运行态见 standaloneTailscale。
+    val tailscaleOnly: Boolean = false,
+    val tailscaleEnabled: Boolean = false,
+    val tailscaleExitNode: String? = null,
+    @StringRes val tailscaleExitStatusMessage: Int? = null,
     val mode: String = "--",
     val tunStack: String = "",
     val ipv6: Boolean = false,
@@ -147,7 +157,9 @@ class HomeViewModel(
     private val onLiveProviderInfo: (subscriptionId: String?, info: SubscriptionInfo?) -> Unit = { _, _ -> },
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState(mode = persistedMode()))
+    private val _uiState = MutableStateFlow(
+        HomeUiState(mode = persistedMode(), tailscaleOnly = serviceController.prefersStandaloneTailscale())
+    )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private val _speedState = MutableStateFlow(SpeedSnapshot())
@@ -203,6 +215,9 @@ class HomeViewModel(
                             isRunning = false,
                             isStarting = true,
                             isStopping = false,
+                            standaloneTailscale = status.standaloneTailscale,
+                            tailscaleOnly = serviceController.prefersStandaloneTailscale(),
+                            tailscaleEnabled = status.tailscaleEnabled,
                             subscription = activeSubscriptionInfo(),
                         )
                     }
@@ -213,6 +228,9 @@ class HomeViewModel(
                             isStopping = false,
                             isRestarting = false,
                             isRunning = true,
+                            standaloneTailscale = status.standaloneTailscale,
+                            tailscaleOnly = serviceController.prefersStandaloneTailscale(),
+                            tailscaleEnabled = status.tailscaleEnabled,
                             subscription = activeSubscriptionInfo(),
                         )
                         startTime = if (status.startTime > 0) status.startTime else Clock.System.now().toEpochMilliseconds()
@@ -223,11 +241,19 @@ class HomeViewModel(
                             isRunning = false,
                             isStarting = false,
                             isStopping = true,
+                            standaloneTailscale = status.standaloneTailscale,
+                            tailscaleOnly = serviceController.prefersStandaloneTailscale(),
+                            tailscaleEnabled = status.tailscaleEnabled,
+                            tailscaleExitNode = null,
+                            tailscaleExitStatusMessage = null,
                         )
                     }
 
                     ProxyState.Stopped -> {
-                        _uiState.value = HomeUiState(mode = persistedMode())
+                        _uiState.value = HomeUiState(
+                            mode = persistedMode(),
+                            tailscaleOnly = serviceController.prefersStandaloneTailscale(),
+                        )
                         lastErrorToast = null
                         resetHotStates()
                     }
@@ -240,9 +266,30 @@ class HomeViewModel(
                             lastErrorToast = message
                             showToast(message, long = true)
                         }
-                        _uiState.value = HomeUiState(errorMessage = message, mode = persistedMode())
+                        _uiState.value = HomeUiState(
+                            errorMessage = message,
+                            mode = persistedMode(),
+                            tailscaleOnly = serviceController.prefersStandaloneTailscale(),
+                        )
                         resetHotStates()
                     }
+                }
+            }
+        }
+        viewModelScope.launch {
+            TailscaleRuntime.exitState.collect { exit ->
+                val state = serviceController.status.value.state
+                if (state != ProxyState.Starting && state != ProxyState.Running) return@collect
+                val message = when (exit.phase) {
+                    TailscaleExitPhase.Pending -> R.string.tailscale_exit_pending
+                    TailscaleExitPhase.Error -> R.string.tailscale_exit_error
+                    TailscaleExitPhase.Active, TailscaleExitPhase.Inactive -> null
+                }
+                _uiState.update {
+                    it.copy(
+                        tailscaleExitNode = exit.node.takeIf { exit.phase == TailscaleExitPhase.Active },
+                        tailscaleExitStatusMessage = message,
+                    )
                 }
             }
         }
@@ -285,7 +332,7 @@ class HomeViewModel(
 
     private fun connectToMihomo() {
         val repo = repository ?: return
-        val subscriptionId = getActiveSubscriptionId()
+        val subscriptionId = if (serviceController.status.value.standaloneTailscale) null else getActiveSubscriptionId()
         repositorySubscriptionId = subscriptionId
         // 立即用 DB 缓存填充流量栏；provider 流量随后由独立请求覆盖。
         _uiState.value = _uiState.value.copy(subscription = activeSubscriptionInfo())
@@ -296,7 +343,7 @@ class HomeViewModel(
         initialLoadJob?.cancel()
         initialLoadJob = viewModelScope.launch {
             val config = loadConfig(repo)
-            if (repository === repo) startLatencyTest(repo, config, automatic = true)
+            if (repository === repo && !hidesLatency()) startLatencyTest(repo, config, automatic = true)
         }
         refreshProviderTraffic(repo, subscriptionId)
     }
@@ -481,6 +528,7 @@ class HomeViewModel(
      * UI 侧据此退回 "--"、不画用量水印。各卡片的处理都以本注释为准，别再各写一份。
      */
     private fun activeSubscriptionInfo(): SubscriptionInfo? {
+        if (serviceController.status.value.standaloneTailscale) return null
         val sub = activeSubscription.value ?: return null
         if (sub.total <= 0) return null
         return SubscriptionInfo(
@@ -596,6 +644,13 @@ class HomeViewModel(
 
     fun setUiVisible(visible: Boolean) {
         uiVisible.value = visible
+        if (visible) refreshTailscaleOnly()
+    }
+
+    /** 设置页切换「仅使用 Tailscale」不经过 service status，切回主页时补一次刷新。 */
+    fun refreshTailscaleOnly() {
+        val tailscaleOnly = serviceController.prefersStandaloneTailscale()
+        _uiState.update { if (it.tailscaleOnly == tailscaleOnly) it else it.copy(tailscaleOnly = tailscaleOnly) }
     }
 
     private fun startUptimeCounter() {
@@ -608,14 +663,26 @@ class HomeViewModel(
     private fun startSystemInfoCollection() {
         systemInfoJob?.cancel()
         systemInfoJob = pollWhileVisible(2000.milliseconds) {
+            val currentState = _uiState.value
+            val standalone = currentState.standaloneTailscale || serviceController.prefersStandaloneTailscale()
+            val tailscaleAddress = TailscaleRuntime.state.value.selfAddress
+            val showTailscaleAddress = currentState.isRunning && standalone && tailscaleAddress.isNotBlank()
             val snapshot = withContext(Dispatchers.IO) {
                 val networkInfo = systemInfo.getNetworkInfo()
                 val cpu = systemInfo.getCpuUsage()
                 val pss = systemInfo.getMemoryUsageBytes()
                 SystemInfoSnapshot(
-                    localIp = networkInfo.localIp,
+                    localIp = when {
+                        showTailscaleAddress -> tailscaleAddress
+                        standalone -> "--"
+                        else -> networkInfo.localIp
+                    },
                     interfaceName = networkInfo.interfaceName,
-                    addressType = networkInfo.addressType,
+                    addressType = when {
+                        showTailscaleAddress -> NetworkAddressType.Tailscale
+                        standalone -> NetworkAddressType.Unknown
+                        else -> networkInfo.addressType
+                    },
                     cpuUsage = if (cpu >= 0) "${cpu.toInt()}%" else "--%",
                     memoryPss = if (pss >= 0) FormatUtils.formatBytes(pss) else "--",
                 )
@@ -654,17 +721,20 @@ class HomeViewModel(
     fun startProxy() {
         val outcome = serviceController.applyExternalAction(ExternalProxyAction.Start)
         if (outcome is ExternalProxyOutcome.NeedVpnPermission) {
-            serviceController.requestVpnPermission()
+            serviceController.requestVpnPermission(outcome.subscriptionId)
         }
     }
 
     fun stopProxy() {
+        if (serviceController.status.value.state != ProxyState.Running || _uiState.value.isRestarting) return
         serviceController.stop()
     }
 
     fun restartProxy() {
-        _uiState.update { it.copy(isRestarting = true) }
-        serviceController.restart(getActiveSubscriptionId())
+        if (serviceController.status.value.state != ProxyState.Running || _uiState.value.isRestarting) return
+        if (serviceController.restart()) {
+            _uiState.update { it.copy(isRestarting = true) }
+        }
     }
 
     /**
@@ -673,14 +743,14 @@ class HomeViewModel(
      * 重启时机的决策（权威状态、过渡态挂起）收在 [ProxyServiceController.restartWhenReady]。
      */
     fun onActiveSubscriptionChanged() {
-        // 删光最后一条订阅时没有新配置可切，restart 只会在启动校验里失败成 Error 态
-        if (!serviceController.hasStartableSubscription()) {
-            serviceController.cancelPendingRestart()
+        if (serviceController.status.value.standaloneTailscale && serviceController.prefersStandaloneTailscale()) return
+        // 没有可用会话时直接停止，避免把删除订阅变成启动错误。
+        if (!serviceController.hasStartableSession()) {
             val state = serviceController.status.value.state
-            if (state == ProxyState.Running || state == ProxyState.Starting) stopProxy()
+            if (state == ProxyState.Running || state == ProxyState.Starting) serviceController.stop()
             return
         }
-        serviceController.restartWhenReady(getActiveSubscriptionId())
+        serviceController.restartWhenReady()
     }
 
     /**
@@ -695,28 +765,33 @@ class HomeViewModel(
      * 那会把用户没打算启动的代理拉起来。
      */
     fun switchMode(mode: String) {
+        if (serviceController.status.value.standaloneTailscale) return
         val current = overrideStore.load()
         overrideStore.save(current.copy(mode = mode))
         _uiState.value = _uiState.value.copy(mode = mode)
-        serviceController.restartWhenReady(getActiveSubscriptionId())
+        serviceController.restartWhenReady()
     }
 
     fun switchTunStack(stack: String) {
-        val current = overrideStore.load()
-        val nextTun = (current.tun ?: TunOverride()).copy(stack = stack)
-        overrideStore.save(current.copy(tun = nextTun))
-        _uiState.value = _uiState.value.copy(tunStack = stack)
-        serviceController.restartWhenReady(getActiveSubscriptionId())
+        overrideStore.update { current ->
+            current.copy(tun = (current.tun ?: TunOverride()).copy(stack = stack))
+        }
+        _uiState.update { it.copy(tunStack = stack) }
+        serviceController.restartWhenReady()
     }
 
     fun reloadConfig() {
-        serviceController.restart(getActiveSubscriptionId())
+        serviceController.restart()
     }
 
     fun testLatency() {
         val repo = repository ?: return
+        if (hidesLatency()) return
         startLatencyTest(repo)
     }
+
+    private fun hidesLatency(): Boolean =
+        _uiState.value.standaloneTailscale || serviceController.prefersStandaloneTailscale()
 
     private fun startLatencyTest(repo: MihomoRepository, initialConfig: MihomoConfig? = null, automatic: Boolean = false) {
         if (latencyJob?.isActive == true) return

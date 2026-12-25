@@ -356,8 +356,7 @@ abstract class BaseMishkaAppFunctionService : AppFunctionService() {
     }
 
     private fun createVpnPermissionIntent(subscriptionId: String): PendingIntent {
-        val intent = Intent(this, VpnPermissionActivity::class.java)
-            .putExtra(VpnPermissionActivity.EXTRA_SUBSCRIPTION_ID, subscriptionId)
+        val intent = VpnPermissionActivity.createIntent(this, subscriptionId)
         return PendingIntent.getActivity(
             this,
             REQUEST_CODE_VPN_PERMISSION,
