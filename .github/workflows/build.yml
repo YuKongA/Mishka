@@ -15,10 +15,15 @@ concurrency:
   group: "${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     name: Build APK
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: pre-release
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -116,3 +121,261 @@ jobs:
           name: Mishka-release-x86
           path: app/build/outputs/apk/release/*-x86-*.apk
           archive: false
+
+      - name: Prepare rolling Pre-release
+        id: prerelease
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        run: |
+          set -euo pipefail
+
+          prev_tag_sha=""
+          if git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            git fetch --force --no-tags origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+            prev_tag_sha="$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")"
+          fi
+          export PREV_TAG_SHA="${prev_tag_sha}"
+
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          from pathlib import Path
+
+          def git(*args: str) -> str:
+              return subprocess.check_output(["git", *args], text=True).strip()
+
+          def format_size(num_bytes: int) -> str:
+              if num_bytes >= 1024 * 1024:
+                  return f"{num_bytes / (1024 * 1024):.2f} MiB"
+              if num_bytes >= 1024:
+                  return f"{num_bytes / 1024:.2f} KiB"
+              return f"{num_bytes} B"
+
+          def sha256_file(path: Path) -> str:
+              digest = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+          apk_dir = Path("app/build/outputs/apk/release")
+          metadata_path = apk_dir / "output-metadata.json"
+          metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+          elements = metadata.get("elements") or []
+          if not elements:
+              raise SystemExit("No APK elements found in output-metadata.json")
+
+          app_id = metadata.get("applicationId", "top.yukonga.mishka")
+          min_sdk = metadata.get("minSdkVersionForDexing")
+          version_name = elements[0]["versionName"]
+          version_code = elements[0]["versionCode"]
+
+          mihomo_version = "unknown"
+          gradle_props = Path("gradle.properties")
+          if gradle_props.exists():
+              match = re.search(
+                  r"^mihomo\.version=(.+)$",
+                  gradle_props.read_text(encoding="utf-8"),
+                  re.MULTILINE,
+              )
+              if match:
+                  mihomo_version = match.group(1).strip()
+
+          abi_order = {"arm64-v8a": 0, "armeabi-v7a": 1, "x86_64": 2, "x86": 3}
+
+          def element_abi(el: dict) -> str:
+              for flt in el.get("filters") or []:
+                  if flt.get("filterType") == "ABI":
+                      return flt["value"]
+              return "universal"
+
+          elements.sort(key=lambda el: (abi_order.get(element_abi(el), 99), element_abi(el)))
+
+          runner_temp = Path(os.environ.get("RUNNER_TEMP", "/tmp"))
+          assets_dir = runner_temp / "prerelease-assets"
+          if assets_dir.exists():
+              shutil.rmtree(assets_dir)
+          assets_dir.mkdir(parents=True)
+
+          file_rows = []
+          for el in elements:
+              abi = element_abi(el)
+              src = apk_dir / el["outputFile"]
+              if not src.is_file():
+                  raise SystemExit(f"Expected APK not found: {src}")
+              # Avoid parentheses in GitHub Release asset filenames so GitHub preserves exact names.
+              dest_name = f"Mishka-v{version_name}-{version_code}-{abi}-release.apk"
+              dest = assets_dir / dest_name
+              shutil.copy2(src, dest)
+              size_str = format_size(dest.stat().st_size)
+              digest = sha256_file(dest)
+              file_rows.append((dest_name, abi, size_str, digest))
+
+          server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          branch = os.environ.get("GITHUB_REF_NAME", "main")
+          run_id = os.environ.get("GITHUB_RUN_ID", "")
+          run_number = os.environ.get("GITHUB_RUN_NUMBER", "")
+          prev_tag_sha = os.environ.get("PREV_TAG_SHA", "").strip()
+
+          tz_cn = datetime.timezone(datetime.timedelta(hours=8))
+          commit_sha = git("rev-parse", "HEAD")
+          commit_short = git("rev-parse", "--short", "HEAD")
+          commit_subject = git("log", "-1", "--format=%s", "HEAD")
+          commit_body = git("log", "-1", "--format=%b", "HEAD")
+          commit_author = git("log", "-1", "--format=%an", "HEAD")
+          commit_ts = int(git("log", "-1", "--format=%ct", "HEAD"))
+          commit_date = datetime.datetime.fromtimestamp(commit_ts, tz=tz_cn).strftime(
+              "%Y-%m-%d %H:%M:%S +0800"
+          )
+          build_date = datetime.datetime.now(tz=tz_cn).strftime("%Y-%m-%d %H:%M:%S +0800")
+
+          def format_commit_lines(rev_args: list[str], limit: int) -> tuple[list[str], int]:
+              total = int(git("rev-list", "--count", *rev_args))
+              raw = git("log", f"-n{limit}", "--format=%H%x1f%h%x1f%an%x1f%s", *rev_args)
+              lines = []
+              for line in raw.splitlines():
+                  if not line:
+                      continue
+                  full, short, author, subject = line.split("\x1f", 3)
+                  lines.append(
+                      f"- [`{short}`]({server_url}/{repo}/commit/{full}) {subject} — {author}"
+                  )
+              return lines, total
+
+          commit_section_lines: list[str] = []
+          use_diff = False
+          if prev_tag_sha and prev_tag_sha != commit_sha:
+              res = subprocess.run(
+                  ["git", "merge-base", "--is-ancestor", prev_tag_sha, commit_sha],
+                  check=False,
+              )
+              use_diff = res.returncode == 0
+
+          if use_diff:
+              prev_short = git("rev-parse", "--short", prev_tag_sha)
+              entries, total = format_commit_lines([f"{prev_tag_sha}..{commit_sha}"], limit=30)
+              commit_section_lines.append(
+                  f"自上次预发布以来的提交（共 {total} 条，"
+                  f"[查看完整对比 `{prev_short}...{commit_short}`]"
+                  f"({server_url}/{repo}/compare/{prev_short}...{commit_short})）："
+              )
+              commit_section_lines.append("")
+              commit_section_lines.extend(entries)
+              if total > len(entries):
+                  commit_section_lines.append(f"- … 其余 {total - len(entries)} 条提交请查看上方对比链接")
+          else:
+              entries, _ = format_commit_lines(["HEAD"], limit=10)
+              commit_section_lines.append("最近提交：")
+              commit_section_lines.append("")
+              commit_section_lines.extend(entries)
+
+          lines = [
+              "> [!NOTE]",
+              f"> 此为基于 `{branch}` 分支自动构建的滚动预发布版本（Pre-release），每次推送至 `{branch}` 分支会自动更新。",
+              "",
+              "## 构建信息",
+              "",
+              f"- **版本**：`v{version_name}` (`{version_code}`)",
+              f"- **包名**：`{app_id}`",
+          ]
+          if min_sdk is not None:
+              lines.append(f"- **最低系统**：`API {min_sdk}+`")
+          lines.extend(
+              [
+                  f"- **mihomo 内核**：`{mihomo_version}`",
+                  f"- **分支**：`{branch}`",
+                  f"- **当前提交**：[`{commit_short}`]({server_url}/{repo}/commit/{commit_sha}) — {commit_subject}",
+                  f"- **提交作者**：{commit_author}",
+                  f"- **提交时间**：`{commit_date}`",
+                  f"- **构建时间**：`{build_date}`",
+              ]
+          )
+          if run_id and run_number:
+              lines.append(
+                  f"- **构建记录**：[Actions #{run_number}]({server_url}/{repo}/actions/runs/{run_id})"
+              )
+
+          if commit_body:
+              lines.extend(["", "### 当前提交说明", ""])
+              for body_line in commit_body.splitlines():
+                  lines.append(f"> {body_line}" if body_line else ">")
+
+          lines.extend(["", "## 提交信息", ""])
+          lines.extend(commit_section_lines)
+          lines.extend(
+              [
+                  "",
+                  "## 文件信息",
+                  "",
+                  "| 文件名 | 架构 | 大小 | SHA-256 |",
+                  "| --- | --- | --- | --- |",
+              ]
+          )
+          for name, abi, size_str, digest in file_rows:
+              lines.append(f"| `{name}` | `{abi}` | {size_str} | `{digest}` |")
+
+          notes_file = runner_temp / "prerelease-notes.md"
+          notes_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          title = f"Pre-release · v{version_name} ({version_code})"
+          github_output = os.environ.get("GITHUB_OUTPUT")
+          if github_output:
+              with open(github_output, "a", encoding="utf-8") as out:
+                  out.write(f"title={title}\n")
+                  out.write(f"notes_file={notes_file}\n")
+                  out.write(f"assets_dir={assets_dir}\n")
+          PY
+
+      - name: Update rolling Pre-release
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TITLE: ${{ steps.prerelease.outputs.title }}
+          NOTES_FILE: ${{ steps.prerelease.outputs.notes_file }}
+          ASSETS_DIR: ${{ steps.prerelease.outputs.assets_dir }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          assets=("${ASSETS_DIR}"/*.apk)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error::No staged APK assets found in ${ASSETS_DIR}"
+            exit 1
+          fi
+
+          git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/${RELEASE_TAG}"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+
+            expected_list="${RUNNER_TEMP}/expected-assets.txt"
+            printf '%s\n' "${assets[@]##*/}" > "$expected_list"
+
+            mapfile -t existing_assets < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            for asset in "${existing_assets[@]}"; do
+              if [[ -n "$asset" ]] && ! grep -Fxq -- "$asset" "$expected_list"; then
+                gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+              fi
+            done
+
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease \
+              --latest=false \
+              --draft=false
+          else
+            gh release create "$RELEASE_TAG" \
+              --verify-tag \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease \
+              --latest=false \
+              "${assets[@]}"
+          fi
