@@ -5,8 +5,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.computedStateOf
@@ -43,6 +50,7 @@ import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -96,6 +104,19 @@ fun AdaptiveTopAppBar(
     val extraTopInset = LocalTopBarExtraTopInset.current
     val horizontalCutoutSides = LocalHorizontalCutoutSides.current
     val overrideHorizontalInsets = defaultWindowInsetsPadding && horizontalCutoutSides != WindowInsetsSides.Horizontal
+    val effectiveDefaultWindowInsetsPadding = if (overrideHorizontalInsets) false else defaultWindowInsetsPadding
+    val alignedTopInsets = if (!effectiveDefaultWindowInsetsPadding) {
+        val systemBars = WindowInsets.systemBars
+        val captionBar = WindowInsets.captionBar
+        val displayCutout = WindowInsets.displayCutout
+        remember(systemBars, captionBar, displayCutout) {
+            systemBars.union(captionBar).union(displayCutout)
+                .union(WindowInsets(top = GlassNavigationRailDefaults.MinTopInset))
+                .only(WindowInsetsSides.Top)
+        }
+    } else {
+        null
+    }
     val surfaceColor = MiuixTheme.colorScheme.surface
     val bandBrush = remember(surfaceColor) { GlassTopAppBarDefaults.bandBrush(surfaceColor) }
     val resolvedContentScrolled by remember(scrollBehavior, isContentScrolled) {
@@ -113,14 +134,15 @@ fun AdaptiveTopAppBar(
         contentModifier = contentModifier
             .then(if (overrideHorizontalInsets) Modifier.horizontalCutoutPadding(applySidebarInset = false) else Modifier)
             .topBarExtraTopInset(extraTopInset)
-            .topBarStartInset(startInset),
+            .topBarStartInset(startInset)
+            .then(if (alignedTopInsets != null) Modifier.windowInsetsPadding(alignedTopInsets) else Modifier),
         expandable = expandable,
         progressiveBlur = blurEnabled,
         backdrop = backdrop,
         scrollBehavior = scrollBehavior,
         bandBrush = bandBrush,
         bandOverhang = GlassTopAppBarDefaults.BandOverhang,
-        defaultWindowInsetsPadding = if (overrideHorizontalInsets) false else defaultWindowInsetsPadding,
+        defaultWindowInsetsPadding = effectiveDefaultWindowInsetsPadding,
         titleAlpha = { titleAlpha() * barTitleAlpha() },
         centerObstructionStart = centerObstructionStart,
         navigationIcon = navigationIcon,

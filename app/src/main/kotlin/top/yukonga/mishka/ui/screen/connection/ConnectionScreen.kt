@@ -75,6 +75,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
 import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
@@ -205,6 +206,7 @@ fun ConnectionScreen(
         val searchTopInsets = WindowInsets.systemBars
             .union(WindowInsets.captionBar)
             .union(WindowInsets.displayCutout)
+            .union(WindowInsets(top = GlassNavigationRailDefaults.MinTopInset))
             .only(WindowInsetsSides.Top)
         val searchTopPadding = LocalTopBarExtraTopInset.current
         val searchBarSpace = GlassSearchOverlayDefaults.BarHeight + GlassSearchOverlayDefaults.VerticalPadding * 2

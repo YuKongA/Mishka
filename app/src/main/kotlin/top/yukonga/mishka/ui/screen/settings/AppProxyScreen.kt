@@ -36,7 +36,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +79,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
@@ -301,6 +301,7 @@ fun AppProxyScreen(
         val searchTopInsets = WindowInsets.systemBars
             .union(WindowInsets.captionBar)
             .union(WindowInsets.displayCutout)
+            .union(WindowInsets(top = GlassNavigationRailDefaults.MinTopInset))
             .only(WindowInsetsSides.Top)
         val searchTopPadding = LocalTopBarExtraTopInset.current
         val searchBarSpace = GlassSearchOverlayDefaults.BarHeight + GlassSearchOverlayDefaults.VerticalPadding * 2
@@ -498,8 +499,8 @@ private fun AppItem(
             },
             endActions = {
                 Checkbox(
-                    state = if (isSelected) ToggleableState.On else ToggleableState.Off,
-                    onClick = onToggle,
+                    checked = isSelected,
+                    onCheckedChange = { onToggle() },
                 )
             },
             onClick = onToggle,

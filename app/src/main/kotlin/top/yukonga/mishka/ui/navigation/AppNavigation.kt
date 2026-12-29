@@ -561,7 +561,9 @@ fun AppNavigation(
                     }
                     val collapsedRailTopObstruction = remember(railState) {
                         if (railState != null) {
-                            { 56.dp * (1f - railState.progress) }
+                            val clearance = GlassNavigationRailDefaults.CollapsedTop +
+                                GlassNavigationRailDefaults.CollapsedHeight + 4.dp
+                            { clearance * (1f - railState.progress) }
                         } else {
                             DefaultTopBarStartInset
                         }

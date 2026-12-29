@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -24,6 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,10 +54,11 @@ import top.yukonga.mishka.viewmodel.SystemInfoSnapshot
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassBottomSheetDefaults
 import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -158,21 +165,44 @@ internal fun SubscriptionTrafficDialog(
         onDismissRequest = onDismiss,
         startAction = {
             // 打开弹窗时已自动 GET 重读快照；此按钮触发真实更新（会消耗订阅服务器配额）
-            IconButton(onClick = onUpdateAll, enabled = !isLoading) {
-                Icon(
-                    imageVector = AppSymbols.Refresh,
-                    contentDescription = stringResource(R.string.home_provider_update_all),
-                    tint = MiuixTheme.colorScheme.onBackground,
-                )
+            val updateAllLabel = stringResource(R.string.home_provider_update_all)
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .size(GlassBottomSheetDefaults.ButtonSize)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            disabled()
+                            contentDescription = updateAllLabel
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = AppSymbols.Refresh,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            } else {
+                GlassIconButton(onClick = onUpdateAll) {
+                    Icon(
+                        imageVector = AppSymbols.Refresh,
+                        contentDescription = updateAllLabel,
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
             }
         },
         endAction = {
             val dismiss = LocalDismissState.current
-            IconButton(onClick = { dismiss?.invoke() }) {
+            GlassIconButton(onClick = { dismiss?.invoke() }) {
                 Icon(
                     imageVector = AppSymbols.Close1,
                     contentDescription = stringResource(R.string.common_close),
-                    tint = MiuixTheme.colorScheme.onBackground,
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(28.dp),
                 )
             }
         },
