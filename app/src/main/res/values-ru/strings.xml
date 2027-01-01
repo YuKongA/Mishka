@@ -223,6 +223,8 @@
     <string name="subscription_file_summary">Импорт из файла</string>
     <string name="subscription_url">URL</string>
     <string name="subscription_url_summary">Импорт по ссылке</string>
+    <string name="subscription_share_links">Один узел / ссылки</string>
+    <string name="subscription_share_links_summary">Импорт одной или нескольких ссылок прокси</string>
     <string name="subscription_qr">QR-код</string>
     <string name="subscription_qr_summary">Сканировать QR-код для импорта</string>
     <string name="subscription_url_hint">Поддерживаются только файлы конфигурации mihomo (с прокси/правилами)</string>
@@ -247,6 +249,15 @@
     <string name="subscription_prefetching">Предзагрузка провайдеров...</string>
     <string name="subscription_update_config">Обновить конфигурацию</string>
     <string name="subscription_file_only_no_update">Импортированная из файла конфигурация не может обновляться по сети</string>
+    <string name="share_link_import_title">Импорт ссылок</string>
+    <string name="share_link_import_hint">Вставьте одну ссылку в строку. Также поддерживается список в Base64.</string>
+    <string name="share_link_name_placeholder">Имя профиля (необязательно, по умолчанию имя первого узла)</string>
+    <string name="share_link_text_label">Ссылки</string>
+    <string name="share_link_text_placeholder">Вставьте ссылки ss://, vmess://, vless://, trojan:// и другие</string>
+    <string name="share_link_import_button">Импортировать</string>
+    <string name="share_link_default_name">Один узел</string>
+    <string name="share_link_no_valid_links">Не найдено допустимых ссылок</string>
+    <string name="share_link_partial_result">Импортировано ссылок: %1$d, пропущено недопустимых: %2$d</string>
 
     <!-- Subscription import errors -->
     <string name="error_import_failed">Ошибка импорта: %1$s</string>

@@ -71,6 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import top.yukonga.mishka.DeepLinkImportRequest
 import top.yukonga.mishka.R
+import top.yukonga.mishka.domain.sharelink.ShareLinkParser
 import top.yukonga.mishka.platform.BootStartManager
 import top.yukonga.mishka.platform.FilePicker
 import top.yukonga.mishka.platform.PlatformStorage
@@ -111,6 +112,7 @@ import top.yukonga.mishka.ui.screen.settings.VpnSettingsScreen
 import top.yukonga.mishka.ui.screen.settings.WifiPolicyScreen
 import top.yukonga.mishka.ui.screen.subscription.SubscriptionAddScreen
 import top.yukonga.mishka.ui.screen.subscription.SubscriptionAddUrlScreen
+import top.yukonga.mishka.ui.screen.subscription.SubscriptionAddShareLinksScreen
 import top.yukonga.mishka.ui.screen.subscription.SubscriptionEditScreen
 import top.yukonga.mishka.ui.screen.subscription.SubscriptionScreen
 import top.yukonga.mishka.ui.theme.FloatingBottomBarStyle
@@ -635,11 +637,18 @@ fun AppNavigation(
                                         }
                                     },
                                     onNavigateUrl = { navigator.push(Route.SubscriptionAddUrl()) },
+                                    onNavigateShareLinks = { navigator.push(Route.SubscriptionAddShareLinks()) },
                                     onScanQR = if (onScanQR != null) {
                                         {
                                             onScanQR { url ->
                                                 if (url != null) {
-                                                    navigator.push(Route.SubscriptionAddUrl(initialUrl = url))
+                                                    navigator.push(
+                                                        if (ShareLinkParser.isShareLink(url)) {
+                                                            Route.SubscriptionAddShareLinks(initialText = url)
+                                                        } else {
+                                                            Route.SubscriptionAddUrl(initialUrl = url)
+                                                        },
+                                                    )
                                                 }
                                             }
                                         }
@@ -654,6 +663,16 @@ fun AppNavigation(
                                         initialName = route.initialName,
                                         initialIntervalText = route.initialIntervalText
                                             ?: route.initialIntervalMinutes.takeUnless { it == 0L }?.toString().orEmpty(),
+                                        onBack = { navigator.pop() },
+                                        onSaved = { navigator.popUntil { key -> key is Route.Main } },
+                                    )
+                                }
+                            }
+                            entry<Route.SubscriptionAddShareLinks>(swipeDismiss = swipeDismiss) { route ->
+                                subscriptionViewModel?.let {
+                                    SubscriptionAddShareLinksScreen(
+                                        viewModel = it,
+                                        initialText = route.initialText,
                                         onBack = { navigator.pop() },
                                         onSaved = { navigator.popUntil { key -> key is Route.Main } },
                                     )

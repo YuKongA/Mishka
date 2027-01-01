@@ -28,6 +28,9 @@ sealed interface Route : NavKey {
     ) : Route
 
     @Serializable
+    data class SubscriptionAddShareLinks(val initialText: String = "") : Route
+
+    @Serializable
     data object Log : Route
 
     @Serializable

@@ -222,6 +222,8 @@
     <string name="subscription_file_summary">从文件导入</string>
     <string name="subscription_url">URL</string>
     <string name="subscription_url_summary">从 URL 导入</string>
+    <string name="subscription_share_links">单节点 / 分享链接</string>
+    <string name="subscription_share_links_summary">导入一个或多个代理分享链接</string>
     <string name="subscription_qr">二维码</string>
     <string name="subscription_qr_summary">扫描二维码导入</string>
     <string name="subscription_url_hint">仅接受 mihomo 配置文件(包含代理/规则)</string>
@@ -246,6 +248,15 @@
     <string name="subscription_prefetching">预下载 providers...</string>
     <string name="subscription_update_config">更新配置</string>
     <string name="subscription_file_only_no_update">该配置为文件导入，无法在线更新</string>
+    <string name="share_link_import_title">导入分享链接</string>
+    <string name="share_link_import_hint">每行粘贴一个链接，也支持整段 Base64 编码的链接列表。</string>
+    <string name="share_link_name_placeholder">配置名称（可选，默认使用第一个节点名称）</string>
+    <string name="share_link_text_label">分享链接</string>
+    <string name="share_link_text_placeholder">粘贴 ss://、vmess://、vless://、trojan:// 等链接</string>
+    <string name="share_link_import_button">导入</string>
+    <string name="share_link_default_name">单节点</string>
+    <string name="share_link_no_valid_links">没有找到有效的分享链接</string>
+    <string name="share_link_partial_result">已导入 %1$d 个链接，跳过 %2$d 个无效链接</string>
 
     <!-- 订阅导入错误 -->
     <string name="error_import_failed">导入失败: %1$s</string>

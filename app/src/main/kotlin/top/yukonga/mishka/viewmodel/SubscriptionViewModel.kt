@@ -18,6 +18,7 @@ import top.yukonga.mishka.data.repository.ConfigValidationException
 import top.yukonga.mishka.data.repository.ImportError
 import top.yukonga.mishka.data.repository.ImportProgress
 import top.yukonga.mishka.data.repository.ProfileProcessor
+import top.yukonga.mishka.domain.sharelink.ShareLinkParser
 import top.yukonga.mishka.domain.model.ProfileType
 import top.yukonga.mishka.domain.model.Subscription
 import top.yukonga.mishka.domain.repository.SubscriptionRepository
@@ -138,6 +139,30 @@ class SubscriptionViewModel(
                 processor.apply(sub.id, ::reportProgress)
             }
             onComplete()
+        }
+    }
+
+    fun addFromShareLinks(
+        name: String,
+        text: String,
+        onError: (String) -> Unit,
+        onComplete: () -> Unit = {},
+    ) {
+        runPipeline(ProfileOperation.Import, R.string.error_import_failed, onError) {
+            val result = ShareLinkParser.parse(text)
+            if (result.nodes.isEmpty()) {
+                throw IllegalArgumentException(context.getString(R.string.share_link_no_valid_links))
+            }
+            val profileName = name.trim().ifBlank { result.nodes.first().name.ifBlank { context.getString(R.string.share_link_default_name) } }
+            val sub = repository.create(ProfileType.File, profileName, "", fileContent = result.yaml())
+            pendingOnFailure(sub.id) {
+                processor.apply(sub.id, ::reportProgress)
+            }
+            if (result.failed > 0) {
+                onError(context.getString(R.string.share_link_partial_result, result.succeeded, result.failed))
+            } else {
+                onComplete()
+            }
         }
     }
 
