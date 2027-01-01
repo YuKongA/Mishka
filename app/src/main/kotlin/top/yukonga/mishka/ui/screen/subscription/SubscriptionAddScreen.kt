@@ -33,7 +33,7 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
- * 创建配置 —— 选择添加方式（文件 / URL）
+ * 创建配置 —— 选择添加方式（文件 / URL / 分享链接）
  */
 @Composable
 fun SubscriptionAddScreen(
@@ -42,6 +42,7 @@ fun SubscriptionAddScreen(
     onBack: () -> Unit = {},
     onPickFile: () -> Unit = {},
     onNavigateUrl: () -> Unit = {},
+    onNavigateShareLinks: () -> Unit = {},
     onScanQR: (() -> Unit)? = null,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
@@ -97,6 +98,16 @@ fun SubscriptionAddScreen(
                                     summary = stringResource(R.string.subscription_url_summary),
                                     enabled = !uiState.isLoading,
                                     onClick = onNavigateUrl,
+                                )
+                            },
+                        )
+                        add(
+                            CardItem("share_links") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.subscription_share_links),
+                                    summary = stringResource(R.string.subscription_share_links_summary),
+                                    enabled = !uiState.isLoading,
+                                    onClick = onNavigateShareLinks,
                                 )
                             },
                         )

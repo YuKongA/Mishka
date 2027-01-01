@@ -223,6 +223,8 @@
     <string name="subscription_file_summary">Import from file</string>
     <string name="subscription_url">URL</string>
     <string name="subscription_url_summary">Import from URL</string>
+    <string name="subscription_share_links">Single node / Share links</string>
+    <string name="subscription_share_links_summary">Import one or more proxy share links</string>
     <string name="subscription_qr">QR Code</string>
     <string name="subscription_qr_summary">Scan QR code to import</string>
     <string name="subscription_url_hint">Only accepts mihomo config files (with proxies/rules)</string>
@@ -247,6 +249,15 @@
     <string name="subscription_prefetching">Prefetching providers...</string>
     <string name="subscription_update_config">Update Config</string>
     <string name="subscription_file_only_no_update">File-imported config cannot be updated online</string>
+    <string name="share_link_import_title">Import share links</string>
+    <string name="share_link_import_hint">Paste one link per line. A base64-encoded list is also supported.</string>
+    <string name="share_link_name_placeholder">Optional profile name (defaults to the first node)</string>
+    <string name="share_link_text_label">Share links</string>
+    <string name="share_link_text_placeholder">Paste ss://, vmess://, vless://, trojan:// and other links</string>
+    <string name="share_link_import_button">Import</string>
+    <string name="share_link_default_name">Single nodes</string>
+    <string name="share_link_no_valid_links">No valid share links found</string>
+    <string name="share_link_partial_result">%1$d links imported, %2$d invalid links skipped</string>
 
     <!-- Subscription import errors -->
     <string name="error_import_failed">Import failed: %1$s</string>

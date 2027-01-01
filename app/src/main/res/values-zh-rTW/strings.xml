@@ -222,6 +222,8 @@
     <string name="subscription_file_summary">從檔案匯入</string>
     <string name="subscription_url">URL</string>
     <string name="subscription_url_summary">從 URL 匯入</string>
+    <string name="subscription_share_links">單節點 / 分享連結</string>
+    <string name="subscription_share_links_summary">匯入一個或多個代理分享連結</string>
     <string name="subscription_qr">QR Code</string>
     <string name="subscription_qr_summary">掃描 QR Code 匯入</string>
     <string name="subscription_url_hint">僅接受 mihomo 設定檔（包含代理／規則）</string>
@@ -246,6 +248,15 @@
     <string name="subscription_prefetching">預先下載 providers...</string>
     <string name="subscription_update_config">更新設定檔</string>
     <string name="subscription_file_only_no_update">此設定檔由檔案匯入，無法線上更新</string>
+    <string name="share_link_import_title">匯入分享連結</string>
+    <string name="share_link_import_hint">每行貼上一個連結，也支援整段 Base64 編碼的連結清單。</string>
+    <string name="share_link_name_placeholder">設定名稱（選填，預設使用第一個節點名稱）</string>
+    <string name="share_link_text_label">分享連結</string>
+    <string name="share_link_text_placeholder">貼上 ss://、vmess://、vless://、trojan:// 等連結</string>
+    <string name="share_link_import_button">匯入</string>
+    <string name="share_link_default_name">單節點</string>
+    <string name="share_link_no_valid_links">找不到有效的分享連結</string>
+    <string name="share_link_partial_result">已匯入 %1$d 個連結，略過 %2$d 個無效連結</string>
 
     <!-- Subscription import errors -->
     <string name="error_import_failed">匯入失敗: %1$s</string>
